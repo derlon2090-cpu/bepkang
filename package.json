@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start",
     "test": "tsx scripts/check-kangaroo.ts",
+    "test:ui": "node scripts/check-ui.mjs",
     "lint": "eslint .",
     "db:push": "drizzle-kit push",
     "db:seed": "tsx src/lib/db/seed.ts",
@@ -17,10 +18,12 @@
   },
   "dependencies": {
     "@auth/drizzle-adapter": "^1.11.3",
+    "@fontsource-variable/noto-sans-arabic": "^5.3.1",
     "bcryptjs": "^3.0.3",
     "dotenv": "^18.0.10",
     "drizzle-orm": "^0.44.5",
     "framer-motion": "^12.23.12",
+    "lucide-react": "^1.94.0",
     "next": "^16.4.6",
     "next-auth": "^5.0.0-beta.32",
     "openai": "^7.57.0",
@@ -39,6 +42,8 @@
     "drizzle-kit": "^0.31.11",
     "eslint": "^9.39.3",
     "eslint-config-next": "^16.4.6",
+    "playwright-core": "^1.66.1",
+    "prettier": "^3.10.3",
     "tsx": "^4.23.15",
     "typescript": "^5.8.3"
   }
