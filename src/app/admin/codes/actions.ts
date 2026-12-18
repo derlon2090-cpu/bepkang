@@ -22,7 +22,7 @@ export async function createCodes(form: FormData) {
   const label = value(form, "label").slice(0, 160) || null;
   const maxUses = Math.max(1, Math.min(10_000, Number(value(form, "maxUses")) || 1));
   const quantity = Math.max(1, Math.min(100, Number(value(form, "quantity")) || 1));
-  const prefix = (value(form, "prefix") || "BEBRAS").toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 32);
+  const prefix = (value(form, "prefix") || "KANGAROO").toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 32);
   const rows = Array.from({ length: quantity }, () => ({ code: `${prefix}-${randomBytes(4).toString("hex").toUpperCase()}`, label, maxUses }));
   await db.insert(accessCodes).values(rows);
   revalidatePath("/admin/codes");

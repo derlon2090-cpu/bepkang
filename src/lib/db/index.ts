@@ -12,7 +12,7 @@ export function getDb() {
   const url = process.env.DATABASE_URL;
   if (!url) return null;
   if (!database) {
-    connection = postgres(url, { prepare: false, max: 3 });
+    connection = postgres(url, { prepare: false, max: 3, connect_timeout: 4, idle_timeout: 10 });
     database = drizzle(connection, { schema });
   }
   return database;

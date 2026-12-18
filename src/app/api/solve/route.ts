@@ -1,49 +1,45 @@
 import { NextResponse } from "next/server";
-import { createHash } from "node:crypto";
-import { eq, sql } from "drizzle-orm";
-import { solvePuzzle, solveTextPuzzle, visualSolutionSchema } from "@/lib/ai/gemini-solver";
-import { getDb } from "@/lib/db";
-import { solvedPuzzlesCache } from "@/lib/db/schema";
+import { z } from "zod";
+import { auth } from "@/auth";
+import { solveQuestion,visualSolutionSchema } from "@/lib/ai/visual-solver";
+import { generateText } from "@/lib/ai/provider-router";
+import { library } from "@/lib/ai/reference-memory";
 import { normalizePuzzleImage } from "@/lib/image/processor";
+import { bank } from "@/lib/kangaroo";
+import { clean,compare,examples } from "@/lib/sources";
 
-export const runtime = "nodejs";
-export const maxDuration = 60;
-export async function POST(request: Request) {
-  try {
-    const formData = await request.formData();
-    const file = formData.get("image");
-    const text = String(formData.get("text") ?? "").trim();
-    const deepMode = formData.get("deepMode") === "true";
-    if (!(file instanceof File) && !text) return NextResponse.json({ error: "أرفق صورة أو اكتب لغزًا." }, { status: 400 });
-    if (!(file instanceof File)) {
-      const solution = await solveTextPuzzle(text, deepMode);
-      return NextResponse.json({ image: { base64: "", mimeType: "image/jpeg", width: 1, height: 1 }, solution, cached: false });
-    }
-    if (!file.type.startsWith("image/")) return NextResponse.json({ error: "ارفع ملف صورة صالحًا." }, { status: 400 });
-    if (file.size > 4.5 * 1024 * 1024) return NextResponse.json({ error: "حجم الصورة أكبر من 4.5 ميغابايت، يرجى ضغطها ثم المحاولة." }, { status: 413 });
-    const normalized = await normalizePuzzleImage(Buffer.from(await file.arrayBuffer()));
-    const imageHash = createHash("sha256").update(normalized.buffer).digest("hex");
-    const image = { base64: normalized.base64, mimeType: normalized.mimeType, width: normalized.width, height: normalized.height };
-    const db = getDb();
-    if (db) try {
-      const cached = await db.select().from(solvedPuzzlesCache).where(eq(solvedPuzzlesCache.imageHash, imageHash)).limit(1);
-      if (cached[0]) {
-        const validated = visualSolutionSchema.safeParse(cached[0].solutionJson);
-        if (validated.success) {
-          void db.update(solvedPuzzlesCache).set({ hitCount: sql`${solvedPuzzlesCache.hitCount} + 1` }).where(eq(solvedPuzzlesCache.id, cached[0].id)).catch(() => undefined);
-          return NextResponse.json({ image, solution: validated.data, cached: true });
-        }
-        // Schema evolved: remove the stale payload so it cannot crash the current UI.
-        await db.delete(solvedPuzzlesCache).where(eq(solvedPuzzlesCache.id, cached[0].id));
-      }
-    } catch (cacheError) { console.warn("Cache lookup unavailable; continuing with Gemini", cacheError); }
-    const solution = await solvePuzzle(normalized, deepMode);
-    if (db) try {
-      await db.insert(solvedPuzzlesCache).values({ imageHash, competition: solution.competition, ageGroup: null, category: solution.category, naturalWidth: normalized.width, naturalHeight: normalized.height, solutionJson: solution }).onConflictDoUpdate({ target: solvedPuzzlesCache.imageHash, set: { competition: solution.competition, category: solution.category, naturalWidth: normalized.width, naturalHeight: normalized.height, solutionJson: solution } });
-    } catch (cacheError) { console.warn("Could not persist solution cache", cacheError); }
-    return NextResponse.json({ image, solution, cached: false });
-  } catch (error) {
-    console.error("Puzzle solve failed", error);
-    return NextResponse.json({ error: error instanceof Error ? error.message : "تعذر تحليل الصورة." }, { status: 500 });
-  }
+export const maxDuration=60;
+const fail=(error:string,status=422)=>NextResponse.json({error},{status});
+export async function POST(request:Request){
+ try{
+ if(!(await auth())?.user)return fail("سجّل الدخول مجددًا.",401);
+ if(Number(request.headers.get("content-length"))>4000000)return fail("حجم المرفقات كبير. قسّم الملفات أو صغّر الصورة.",413);
+ const form=await request.formData();
+ const file=form.get("image"), text=String(form.get("text")??"").trim(), deep=form.get("deepMode")==="true";
+ const pages=z.array(z.object({name:z.string().max(255),page:z.number().int().positive(),text:z.string().max(100000)})).max(500).parse(JSON.parse(String(form.get("pages")??"[]")));
+ if((!text&&!file)||text.length>6000)return fail("أرسل صورة أو نصًا حتى 6000 حرف.",400);
+ const records=library();
+ let image,query=text,transcription="";
+ if(file instanceof File){
+ if(!file.type.startsWith("image/")||!file.size||file.size>500000)return fail("أرفق صورة صالحة أصغر من 500 كيلوبايت.",400);
+ image=await normalizePuzzleImage(Buffer.from(await file.arrayBuffer()));
+ const extracted=JSON.parse(await generateText({image,deep,prompt:'انقل نص السؤال حرفيا والخيارات والأعداد دون حل. صف الرسم وعلاقاته بالتفصيل. أعد JSON {"text":"...","diagram":"..."}'}));
+ if(!extracted?.text&&!extracted?.diagram)return fail("تعذرت قراءة السؤال. أرسل صورة أوضح.");
+ query=String(extracted.text||extracted.diagram); transcription=[extracted.text,extracted.diagram].filter(Boolean).join("\n");
+ }
+ const rows=await records;
+ const refs=(rows??[]).map(r=>({name:r.file||((["AUGMENTED","SELF_INVENTED"].includes(r.source)?"تمرين مولّد":"مكتبة كانجارو")+" · "+r.id.slice(0,8)),page:0,text:r.pattern+" "+r.strategy}));
+ const readable=pages.filter(p=>p.text.trim());
+ const matches=compare(query,[...readable,...refs,...examples]);
+ const report={matches,read:readable.length,skipped:pages.length-readable.length,library:rows?.length??null,bank:bank.length};
+ const known=!image&&bank.find(x=>clean(x.prompt)===clean(text));
+ if(known)return NextResponse.json({report,solution:visualSolutionSchema.parse({socraticHints:known.steps,competition:"KANGAROO",problemSummary:text,category:known.category,finalAnswer:known.answer,verificationExplanation:known.formula+" = "+known.answer,steps:known.steps.map((instruction,i)=>({instruction,stepNumber:i+1,actionBadge:"استنتاج",annotationType:"HIGHLIGHT_BOX",color:"#0E7669",stateAfterMove:i===2?known.formula:"تابع الاستدلال"})),constraintsVerification:[{rule:known.source,proof:known.formula+" = "+known.answer,satisfied:true}]})});
+ const solution=await solveQuestion([text,transcription].filter(Boolean).join("\n"),image,deep,matches.map(x=>x.excerpt).join("\n"));
+ return NextResponse.json({report,solution});
+ }catch(e){
+ if(e instanceof z.ZodError||e instanceof SyntaxError)return fail("لم يكتمل الحل أو دليله. راجع المعطيات وحاول مجددًا.");
+ if(e instanceof Error&&e.message==="DISAGREE")return fail("اختلف الحلان. تأكد من الأرقام والخيارات قبل اعتماد الإجابة.");
+ if(e instanceof Error&&e.message==="INCOMPLETE")return fail("أضف المعطيات الناقصة أو صورة السؤال كاملة.");
+ return fail("تعذر الاتصال بخدمة التحليل أو قراءة المرفق. حاول مجددًا.",503);
+ }
 }

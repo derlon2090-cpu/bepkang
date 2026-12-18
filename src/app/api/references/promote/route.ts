@@ -1,6 +1,7 @@
+import { hasAdminSession } from "@/lib/admin-auth";
 import { NextResponse } from "next/server";
 import { createHash } from "node:crypto";
-import { visualSolutionSchema } from "@/lib/ai/gemini-solver";
+import { visualSolutionSchema } from "@/lib/ai/visual-solver";
 import { embedText } from "@/lib/ai/reference-memory";
 import { inferArchetype, PLAYBOOK } from "@/lib/ai/competition-playbook";
 import { getDb } from "@/lib/db";
@@ -11,6 +12,7 @@ export const runtime = "nodejs";
 const bodySchema = z.object({ imageBase64: z.string().min(1), solution: visualSolutionSchema });
 export async function POST(request: Request) {
   try {
+    if (!await hasAdminSession()) return NextResponse.json({error:"للمشرف فقط"},{status:403});
     const body = bodySchema.parse(await request.json()); const db = getDb();
     if (!db) return NextResponse.json({ error: "قاعدة المعرفة غير متاحة." }, { status: 503 });
     const signature = `${body.solution.competition}: ${body.solution.category}. ${body.solution.problemSummary}`;

@@ -39,7 +39,7 @@ export const solvedPuzzlesCache = pgTable("solved_puzzles_cache", {
   id: uuid("id").defaultRandom().primaryKey(), imageHash: varchar("image_hash", { length: 64 }).notNull().unique(), competition: text("competition", { enum: ["BEBRAS", "KANGAROO"] }).notNull(), ageGroup: text("age_group", { enum: AGE_GROUPS }), category: text("category").notNull(), naturalWidth: integer("natural_width").notNull(), naturalHeight: integer("natural_height").notNull(), solutionJson: jsonb("solution_json").$type<VisualSolutionRecord>().notNull(), hitCount: integer("hit_count").default(1).notNull(), createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 }, (table) => [index("solved_puzzles_cache_hash_idx").on(table.imageHash)]);
 
-/** Owner-verified examples used as domain-specific few-shot guidance for Gemini. */
+/** Owner-verified examples used as domain-specific few-shot guidance. */
 export const referenceExamples = pgTable("reference_examples", {
   id: uuid("id").defaultRandom().primaryKey(),
   competition: text("competition", { enum: ["BEBRAS", "KANGAROO"] }).notNull(),

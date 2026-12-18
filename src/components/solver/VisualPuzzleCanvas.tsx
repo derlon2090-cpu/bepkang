@@ -1,7 +1,8 @@
 "use client";
+import Image from "next/image";
 import { motion } from "framer-motion";
 import { useCallback, useEffect, useState } from "react";
-import type { VisualSolution } from "@/lib/ai/gemini-solver";
+import type { VisualSolution } from "@/lib/ai/visual-solver";
 
 type Props = {
   imageSrc: string;
@@ -13,16 +14,14 @@ type Props = {
   onSelectStep?: (step: number) => void;
 };
 const center = (box: { xmin: number; ymin: number; xmax: number; ymax: number }) => ({ x: (box.xmin + box.xmax) / 2, y: (box.ymin + box.ymax) / 2 });
-export function VisualPuzzleCanvas({ imageSrc, width, height, steps, selectedStep, onSelectStep }: Props) {
-  const [activeStep, setActiveStep] = useState(0);
+export function VisualPuzzleCanvas(props:Props){return <Player key={props.imageSrc} {...props}/>}
+function Player({ imageSrc, width, height, steps, selectedStep, onSelectStep }: Props) {
+  const [localStep, setActiveStep] = useState(0);
+ const activeStep=Math.max(0,Math.min(selectedStep??localStep,steps.length));
   const [playing, setPlaying] = useState(true);
   const [speed, setSpeed] = useState<1 | 1.5>(1);
   const [overlayVisible, setOverlayVisible] = useState(true);
   const setStep = useCallback((next: number) => { const clamped = Math.max(0, Math.min(next, steps.length)); setActiveStep(clamped); if (typeof onSelectStep === "function") onSelectStep(clamped); }, [onSelectStep, steps.length]);
-  useEffect(() => { setActiveStep(0); setPlaying(true); }, [steps]);
-  useEffect(() => {
-    if (selectedStep !== undefined && selectedStep !== activeStep) setActiveStep(Math.max(0, Math.min(selectedStep, steps.length)));
-  }, [activeStep, selectedStep, steps.length]);
   useEffect(() => {
     if (!playing || activeStep >= steps.length) return;
     const timer = window.setTimeout(() => setStep(activeStep + 1), 1200 / speed);
@@ -32,7 +31,7 @@ export function VisualPuzzleCanvas({ imageSrc, width, height, steps, selectedSte
   const currentStep = activeStep ? steps[activeStep - 1] : undefined;
   return <div className="player">
     <div className="canvas" style={{ aspectRatio: `${width} / ${height}` }}>
-    <img src={imageSrc} width={width} height={height} alt="اللغز المرفوع" />
+    <Image unoptimized src={imageSrc} width={width} height={height} alt="اللغز المرفوع" />
     {overlayVisible && <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-label="التوضيحات البصرية للحل">
       <defs>{[...new Set(steps.map((s) => s.color))].map((color) => <marker key={color} id={`arrow-${color.slice(1)}`} markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto"><path d="M0,0 L0,8 L9,4 z" fill={color} /></marker>)}</defs>
       {visible.map((step, index) => {

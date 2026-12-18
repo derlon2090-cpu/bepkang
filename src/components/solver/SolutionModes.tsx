@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import type { VisualSolution } from "@/lib/ai/gemini-solver";
+import type { VisualSolution } from "@/lib/ai/visual-solver";
 type Mode = "coach" | "visual" | "steps";
 export function SolutionModes({ solution, onStep }: { solution: VisualSolution; onStep: (step: number) => void }) {
   const [mode, setMode] = useState<Mode>("coach"); const [hint, setHint] = useState(0);

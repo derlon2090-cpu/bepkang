@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import dotenv from "dotenv";
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -9,7 +10,7 @@ import { generateText } from "../src/lib/ai/provider-router";
 dotenv.config({ path: ".env.local" });
 
 const generatedPuzzleSchema = z.object({
-  competition: z.enum(["BEBRAS", "KANGAROO"]),
+  competition: z.literal("KANGAROO"),
   category: z.string().min(1),
   archetype: z.string().min(1),
   statement: z.string().min(30),
@@ -29,7 +30,7 @@ const solverSchema = z.object({
 });
 
 type GeneratedPuzzle = z.infer<typeof generatedPuzzleSchema>;
-const archetypes = Object.keys(PLAYBOOK);
+const archetypes = ["GEOMETRY_SYMMETRY","COMBINATORICS","MODULO_ARITHMETIC","GRID_DYNAMIC_PROGRAMMING_MAX_PATH","GRAPH","SET_DIFFERENCE_ABSTRACTION","FUNCTION_COMPOSITION_PERMUTATION"] satisfies (keyof typeof PLAYBOOK)[];
 const sleep = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
 const isRateLimited = (error: unknown) => error instanceof Error && (error.message.includes("429") || error.message.includes("RESOURCE_EXHAUSTED"));
 
@@ -51,9 +52,9 @@ function toRecord(puzzle: GeneratedPuzzle, sourceType: string, verification: z.i
 
 async function generate<T extends z.ZodType>(prompt: string, schema: T): Promise<z.infer<T>> {
   for (let attempt = 0; attempt < 4; attempt += 1) {
-    await sleep(4500);
+
     try {
-      const parsed = JSON.parse(await generateText({ provider: "deepseek", prompt })) as unknown;
+      const parsed = JSON.parse(await generateText({ provider: "deepseek", deep: schema === solverSchema as z.ZodType, prompt: prompt+"\nأعد JSON حسب المخطط التالي، للتمارين الثلاثة غلف المصفوفة بمفتاح variations. الإجابة مجردة بلا وحدات.\n"+JSON.stringify(z.toJSONSchema(schema)) })) as unknown;
       const arrayPayload = Array.isArray(parsed) ? parsed : (parsed as { variations?: unknown; puzzles?: unknown; items?: unknown }).variations ?? (parsed as { puzzles?: unknown }).puzzles ?? (parsed as { items?: unknown }).items;
       return schema.parse(arrayPayload ?? parsed);
     } catch (error) {
@@ -66,7 +67,7 @@ async function generate<T extends z.ZodType>(prompt: string, schema: T): Promise
 
 async function verify(puzzle: GeneratedPuzzle) {
   return generate([
-    "أنت مراجع مستقل لألغاز بيبراس/كانجارو. حل اللغز التالي من الصفر.",
+    "أنت مراجع مستقل لألغاز كانجارو. حل اللغز التالي من الصفر.",
     "لا تعرف الإجابة التي اقترحها مولده. نفّذ محاكاة أو برهانًا رياضيًا داخليًا، وارفض اللغز إذا كان غامضًا أو له أكثر من إجابة.",
     "أعد فقط JSON يوضح الإجابة، البرهان، وأن جميع القيود متحققة وأن الإجابة وحيدة.",
     "النص: " + puzzle.statement,
@@ -78,7 +79,7 @@ async function verify(puzzle: GeneratedPuzzle) {
 async function saveVerified(puzzle: GeneratedPuzzle, sourceType: "AUGMENTED" | "SELF_INVENTED") {
   const db = getDb();
   if (!db) throw new Error("DATABASE_URL غير مضبوط.");
-  if (!archetypes.includes(puzzle.archetype)) throw new Error("نمط غير معروف: " + puzzle.archetype);
+  if (!Object.hasOwn(PLAYBOOK,puzzle.archetype)) throw new Error("نمط غير معروف: " + puzzle.archetype);
   const checked = await verify(puzzle);
   if (!checked.constraintsVerified || !checked.uniqueAnswer || normalizeAnswer(checked.finalAnswer) !== normalizeAnswer(puzzle.intendedAnswer)) return false;
   const signature = puzzle.competition + " | " + puzzle.archetype + " | " + puzzle.statement;
@@ -102,7 +103,7 @@ function variationPrompt(example: { puzzlePatternDescription: string; solvingStr
     "النسخة 2: غيّر الأرقام أو حجم الشبكة أو طول التسلسل، ثم احسب إجابة جديدة صحيحة.",
     "النسخة 3: صمّم نسخة عكسية أو فخًا تربويًا يختبر التحذير المذكور.",
     "كل لغز يجب أن يكون قابلاً للحل من النص/المخطط، له جواب وحيد، وأن يحتوي مواصفة مرئية نصية قابلة للرسم.",
-    "أعد مصفوفة JSON فقط، وكل عنصر يطابق المخطط المطلوب.",
+    "أعد كائن JSON بمفتاح variations لمصفوفة من ثلاثة عناصر، وكل عنصر يطابق المخطط المطلوب.",
     "النمط: " + (example.archetype ?? "GRID_PATHFINDING"),
     "وصف المرجع: " + example.puzzlePatternDescription,
     "استراتيجيته: " + example.solvingStrategy,
@@ -112,9 +113,9 @@ function variationPrompt(example: { puzzlePatternDescription: string; solvingStr
 
 function inventionPrompt(index: number, archetype: string) {
   return [
-    "ابتكر لغزًا عربيًا جديدًا كليًا بأسلوب بيبراس أو كانجارو، صالحًا لطلاب المدارس.",
+    "ابتكر لغزًا عربيًا جديدًا كليًا بأسلوب كانجارو الرياضيات، صالحًا لطلاب المدارس.",
     "يجب أن يكون غير مرتبط بأي لغز محفوظ، وله جواب وحيد مثبت، ومواصفة تخطيط مرئي نصية قابلة للرسم، وقيود صريحة.",
-    "حل اللغز داخليًا بمحاكاة أو برهان قبل إرجاع JSON. اختر BEBRAS أو KANGAROO بما يناسبه.",
+    "حل اللغز داخليًا بمحاكاة أو برهان قبل إرجاع JSON. استخدم KANGAROO فقط.",
     "النمط الإلزامي: " + archetype,
     "معرف التنويع: " + index,
   ].join("\n");
@@ -135,13 +136,13 @@ async function main() {
       const examples = await db.select({
         puzzlePatternDescription: referenceExamples.puzzlePatternDescription, solvingStrategy: referenceExamples.solvingStrategy,
         archetype: referenceExamples.archetype, trapWarning: referenceExamples.trapWarning,
-      }).from(referenceExamples);
+      }).from(referenceExamples).where(eq(referenceExamples.competition,"KANGAROO"));
       for (const [index, example] of examples.entries()) {
         try {
           const variations = z.array(generatedPuzzleSchema).length(3).parse(await generate(variationPrompt(example), z.array(generatedPuzzleSchema).length(3)));
           for (const variation of variations) (await saveVerified(variation, "AUGMENTED")) ? accepted += 1 : discarded += 1;
           console.log("عولج مرجع " + (index + 1) + "/" + examples.length);
-        } catch (error) { discarded += 3; console.warn("تعذر تعزيز مرجع " + (index + 1), error); }
+        } catch (error) { discarded += 3; process.exitCode=1; console.warn("تعذر تعزيز مرجع " + (index + 1), error); }
       }
     }
     for (let index = 0; index < inventCount; index += 1) {
@@ -149,7 +150,7 @@ async function main() {
         const archetype = archetypes[index % archetypes.length];
         const puzzle = await generate(inventionPrompt(index + 1, archetype), generatedPuzzleSchema);
         (await saveVerified(puzzle, "SELF_INVENTED")) ? accepted += 1 : discarded += 1;
-      } catch (error) { discarded += 1; console.warn("رُفض لغز مولّد " + (index + 1), error); }
+      } catch (error) { discarded += 1; process.exitCode=1; console.warn("رُفض لغز مولّد " + (index + 1), error); }
     }
   } finally { await closeDb(); }
   console.log("اكتمل التدريب الذاتي: " + accepted + " محفوظ، " + discarded + " مرفوض.");

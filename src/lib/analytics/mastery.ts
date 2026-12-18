@@ -8,10 +8,10 @@ export type Readiness = { score: number; strongest: string | null; weakest: stri
 export async function recordAttempt(input: { userId: string; questionId: string; isCorrect: boolean; elapsedSeconds?: number }) {
   const db = getDb();
   if (!db) return null;
-  const [question] = await db.select().from(questions).where(eq(questions.id, input.questionId)).limit(1);
+  const [question] = await db.select().from(questions).where(and(eq(questions.id, input.questionId),eq(questions.competition,"KANGAROO"))).limit(1);
   if (!question) throw new Error("السؤال غير موجود.");
   await db.insert(userAttempts).values({ ...input, isCorrect: input.isCorrect ? 1 : 0 });
-  const attempts = await db.select({ isCorrect: userAttempts.isCorrect }).from(userAttempts).innerJoin(questions, eq(userAttempts.questionId, questions.id)).where(and(eq(userAttempts.userId, input.userId), eq(questions.category, question.category))).orderBy(desc(userAttempts.createdAt)).limit(30);
+  const attempts = await db.select({ isCorrect: userAttempts.isCorrect }).from(userAttempts).innerJoin(questions, eq(userAttempts.questionId, questions.id)).where(and(eq(questions.competition,"KANGAROO"),eq(userAttempts.userId, input.userId), eq(questions.category, question.category))).orderBy(desc(userAttempts.createdAt)).limit(30);
   const totalWeight = attempts.reduce((sum, _, index) => sum + Math.pow(.93, index), 0);
   const score = totalWeight ? Math.round(attempts.reduce((sum, attempt, index) => sum + attempt.isCorrect * Math.pow(.93, index), 0) / totalWeight * 100) : 0;
   const correctCount = attempts.filter((attempt) => attempt.isCorrect === 1).length;

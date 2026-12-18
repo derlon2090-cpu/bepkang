@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { hasAdminSession } from "@/lib/admin-auth";
 import { getDb } from "@/lib/db";
 import { referenceExamples } from "@/lib/db/schema";
-import { visualSolutionSchema } from "@/lib/ai/gemini-solver";
+import { visualSolutionSchema } from "@/lib/ai/visual-solver";
 
 const text = (form: FormData, key: string) => String(form.get(key) ?? "").trim();
 
@@ -14,7 +14,7 @@ export async function saveReferenceExample(form: FormData) {
   const db = getDb();
   if (!db) throw new Error("قاعدة البيانات غير متاحة. أضف DATABASE_URL أولًا.");
   const competition = text(form, "competition");
-  if (competition !== "BEBRAS" && competition !== "KANGAROO") throw new Error("اختر المسابقة.");
+  if (competition !== "KANGAROO") throw new Error("اختر المسابقة.");
   const category = text(form, "category").slice(0, 120);
   const pattern = text(form, "pattern").slice(0, 2000);
   const strategy = text(form, "strategy").slice(0, 4000);

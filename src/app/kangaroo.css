@@ -1,0 +1,41 @@
+body{background:#f5f7f5;color:#122f32;font-family:Tahoma,Arial,sans-serif}
+.navbar-inner{max-width:1120px;gap:20px;flex-wrap:wrap;padding-block:10px}
+.navbar-inner a{text-decoration:none;font-weight:700;font-size:14px}
+.navbar-inner .navbar-brand{font-size:21px;color:#104942}
+.studio{max-width:1050px;margin:auto;padding:42px 24px 100px;line-height:1.9}
+.intro{text-align:center;padding:4vh 0 24px}
+.eyeline,.samples b,.reveal>b{color:#08735d;font-weight:bold;font-size:14px}
+.studio h1{font-size:clamp(30px,4vw,48px);line-height:1.45;margin:10px 0}
+.studio em{font-style:normal;color:#087a62}
+.intro p,.caption,.refs p{color:#536967;margin:6px 0}
+.paper,.samples button{border:1px solid #dce6e2;border-radius:22px;background:white;padding:24px;overflow-wrap:anywhere;box-shadow:0 5px 16px #103f3806}
+.compose{border-color:#bad5ca;box-shadow:0 8px 36px #103f3810;padding:16px 20px}
+.compose textarea,.entry{font:inherit;color:inherit;background:white;width:100%;border:none;resize:vertical;min-height:92px;padding:8px}
+.entry{border:1px solid #cadad4;min-height:46px;border-radius:10px}
+.tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:14px 0}
+.tools button,.tools label,.compose>button,.compose p button{cursor:pointer;border-radius:12px;border:1px solid #d8e4df;background:#fff;color:#204842;font:inherit;font-size:14px;padding:6px 13px}
+.tools button[aria-pressed=true]{background:#d9f6e9;color:#00533c;border-color:#74b69e}
+.tools button[aria-current=true]{outline:2px solid #08745d}
+.tools .go{margin-inline-start:auto;color:white;background:#086551;font-weight:bold;padding:10px 24px}
+.studio button:disabled{opacity:.5;cursor:default}
+.caption{text-align:center;font-size:12px;margin-bottom:34px}
+.samples,.lesson{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.samples button{font:inherit;text-align:start;color:inherit;cursor:pointer;transition:transform .2s}
+.samples button:hover{transform:translateY(-3px);border-color:#59ab94}
+.samples span{display:block;font-size:15px;margin-top:10px}
+.lesson{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);align-items:start;margin:24px 0}
+.lesson h2{line-height:1.7;font-size:21px}
+.answerBox{background:#0e4642;color:white}
+.answerBox h2{font-size:32px;margin:4px 0;color:#aeffd6}
+.refs,.studio .user,.studio .assistant{margin:14px 0}
+.studio .user{background:#dcf4e9}
+.studio summary{cursor:pointer;font-size:14px}
+.figure{position:relative}.figure img{width:100%;display:block}
+.figure svg{position:absolute;inset:0;width:100%;height:100%;stroke:#ee6a22;stroke-width:6;fill:#ff991f33;pointer-events:none}
+.segments{display:flex;gap:5px;margin:20px 0}
+.segments button{flex:1;background:#d2e3dc;border:none;border-radius:8px;height:8px}
+.segments button[aria-pressed=true]{background:#098465}
+.reveal{background:#f1f8f4;padding:14px;border-radius:14px}
+.reveal h3,.reveal p{margin:5px 0}
+@media(prefers-reduced-motion:no-preference){.reveal,.figure svg{animation:explain .42s both ease-out}@keyframes explain{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}}
+@media(max-width:720px){.lesson,.samples{grid-template-columns:1fr}.studio{padding:20px 12px 60px}.paper{padding:16px}.navbar-inner{gap:10px;padding:10px 12px}.navbar-spacer{display:none}.navbar-inner .navbar-brand{font-size:17px}.tools .go{width:100%}.intro{padding-top:12px}}
