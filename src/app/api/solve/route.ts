@@ -27,6 +27,16 @@ import { compare, examples } from "@/lib/sources";
 export const maxDuration = 150;
 const fail = (error: string, status = 422) =>
   NextResponse.json({ error }, { status });
+export async function GET() {
+  if (!(await auth())?.user) return fail("سجّل الدخول مجددًا.", 401);
+  const rows = await library();
+  return NextResponse.json(
+    { library: rows?.length ?? null },
+    {
+      headers: { "Cache-Control": "private, no-store" },
+    },
+  );
+}
 export async function POST(request: Request) {
   try {
     if (!(await auth())?.user) return fail("سجّل الدخول مجددًا.", 401);

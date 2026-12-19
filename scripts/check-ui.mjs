@@ -22,7 +22,9 @@ const server = spawn(
       ...process.env,
       ACCESS_CODE: code,
       AUTH_SECRET: randomUUID(),
-      DATABASE_URL: "",
+      DATABASE_URL: process.argv.includes("--with-library")
+        ? process.env.DATABASE_URL
+        : "",
       DEEPSEEK_API_KEY: "",
       OPENAI_API_KEY: "",
       AUTH_URL: baseURL,
@@ -91,12 +93,29 @@ async function checkUI() {
     const response = page.waitForResponse((r) =>
       r.url().endsWith("/api/solve"),
     );
-    await page.locator(".samples button").first().click();
+    const live = process.argv.includes("--with-library");
+    await page
+      .locator(".samples button")
+      .nth(live ? 1 : 0)
+      .click();
     const result = await response;
     assert.equal(result.status(), 200);
-    assert.equal((await result.json()).solution.finalAnswer, "14");
+    const data = await result.json();
+    assert.equal(data.solution.finalAnswer, live ? "3" : "14");
+    if (live) {
+      assert.ok(data.report.library > 0);
+      await page.getByText(/مكتبة كانجارو متصلة/).waitFor();
+      console.log(
+        "Live farm question",
+        data.report.verifiedBy,
+        data.report.library,
+      );
+    }
     await page.locator(".answerBox h2").waitFor();
-    assert.equal(await page.locator(".answerBox h2").innerText(), "14");
+    assert.equal(
+      await page.locator(".answerBox h2").innerText(),
+      live ? "3" : "14",
+    );
     assert.deepEqual(errors, []);
     console.log("Authenticated /solver and /api/solve OK");
     return;
@@ -137,6 +156,14 @@ async function checkUI() {
   await page.getByText("إزالة المراجع").waitFor();
   await page.locator(".samples button").first().click();
   await page.locator(".answerBox").waitFor();
+  await button("إعادة فحص الاتصال").waitFor();
+  await page.route(
+    "**/api/solve",
+    (route) => route.fulfill({ json: { library: 1 } }),
+    { times: 1 },
+  );
+  await button("إعادة فحص الاتصال").click();
+  await page.getByText(/مكتبة كانجارو متصلة/).waitFor();
   assert.equal(
     await page
       .locator(".answerBox")

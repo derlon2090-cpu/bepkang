@@ -1,5 +1,6 @@
 "use client";
 import Conversations from "@/components/solver/Conversations";
+import LibraryStatus from "@/components/solver/LibraryStatus";
 import { MathText } from "@/components/MathText";
 import {
   type Result,
@@ -570,11 +571,12 @@ export default function Solver() {
                   <p>
                     {file ? "الصورة المرفقة" : "النص المدخل"} ·{" "}
                     {result.report.read} صفحة مقروءة · {result.report.bank}{" "}
-                    تمرينًا ·{" "}
-                    {result.report.library === null
-                      ? "المكتبة الخارجية غير متاحة"
-                      : result.report.library + " مرجعًا محفوظًا"}
+                    تمرينًا
                   </p>
+                  <LibraryStatus
+                    key={questionId}
+                    initial={result.report.library}
+                  />
                   {result.report.archive && (
                     <p>
                       أرشيف كانجارو 2020–2024 · {result.report.archive.files}{" "}

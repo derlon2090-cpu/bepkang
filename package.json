@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "postbuild": "tsx scripts/check-library.ts",
     "start": "next start",
     "test": "tsx scripts/check-kangaroo.ts",
     "test:ui": "node scripts/check-ui.mjs",
