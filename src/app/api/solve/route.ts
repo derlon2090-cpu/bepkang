@@ -2,7 +2,10 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/auth";
 import { solveQuestion, visualSolutionSchema } from "@/lib/ai/visual-solver";
-import { generateText } from "@/lib/ai/provider-router";
+import { describeImage } from "@/lib/ai/visual-solver";
+import { gradeLevels, gradeBands } from "@/lib/grade-level";
+import { hasAdminSession } from "@/lib/admin-auth";
+import { lookupArchive, archiveStats } from "@/lib/ai/archive";
 import { library } from "@/lib/ai/reference-memory";
 import { normalizePuzzleImage } from "@/lib/image/processor";
 import { dailyBank } from "@/lib/daily";
@@ -35,6 +38,8 @@ export async function POST(request: Request) {
       return fail("أرسل صورة أو نصًا حتى 6000 حرف.", 400);
     if (file !== null && !(file instanceof File))
       return fail("المرفق غير صالح.", 400);
+    const grade = z.enum(gradeLevels).parse(form.get("grade") ?? "تلقائي");
+    const canPromote = await hasAdminSession();
     const records = library();
     let image,
       query = text,
@@ -43,20 +48,8 @@ export async function POST(request: Request) {
       if (!file.type.startsWith("image/") || !file.size || file.size > 500000)
         return fail("أرفق صورة صالحة أصغر من 500 كيلوبايت.", 400);
       image = await normalizePuzzleImage(Buffer.from(await file.arrayBuffer()));
-      const extracted = JSON.parse(
-        await generateText({
-          image,
-          deep,
-          prompt:
-            'انقل نص السؤال حرفيا والخيارات والأعداد دون حل. صف الرسم وعلاقاته بالتفصيل. أعد JSON {"text":"...","diagram":"..."}',
-        }),
-      );
-      if (!extracted?.text && !extracted?.diagram)
-        return fail("تعذرت قراءة السؤال. أرسل صورة أوضح.");
-      query = String(extracted.text || extracted.diagram);
-      transcription = [extracted.text, extracted.diagram]
-        .filter(Boolean)
-        .join("\n");
+      transcription = await describeImage(image, deep, request.signal);
+      query = transcription.split("\n")[0] || text;
     }
     const rows = await records;
     const refs = (rows ?? []).map((r) => ({
@@ -72,6 +65,10 @@ export async function POST(request: Request) {
     }));
     const readable = pages.filter((p) => p.text.trim());
     const daily = dailyBank();
+    const archive = lookupArchive(
+      query,
+      gradeBands[gradeLevels.indexOf(grade)],
+    );
     const matches = compare(query, [
       ...readable,
       ...refs,
@@ -82,7 +79,9 @@ export async function POST(request: Request) {
       })),
       ...examples,
     ]);
+    matches.push(...archive);
     const report = {
+      archive: archiveStats,
       matches,
       read: readable.length,
       skipped: pages.length - readable.length,
@@ -95,6 +94,7 @@ export async function POST(request: Request) {
     if (known)
       return NextResponse.json({
         report,
+        canPromote,
         solution: visualSolutionSchema.parse({
           socraticHints: known.steps,
           competition: "KANGAROO",
@@ -126,9 +126,11 @@ export async function POST(request: Request) {
       [text, transcription].filter(Boolean).join("\n"),
       image,
       deep,
-      matches.map((x) => x.excerpt).join("\n"),
+      matches.map((x) => x.excerpt.replace(/^مفتاح نسخة الكتاب فقط.*?اعتماده\. /,"")).join("\n"),
+      grade,
+      request.signal,
     );
-    return NextResponse.json({ report, solution });
+    return NextResponse.json({ report, solution, canPromote });
   } catch (e) {
     if (e instanceof z.ZodError || e instanceof SyntaxError)
       return fail("لم يكتمل الحل أو دليله. راجع المعطيات وحاول مجددًا.");

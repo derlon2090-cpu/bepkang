@@ -84,15 +84,36 @@ try {
   await page.waitForURL("**/solver");
   await page.locator("textarea").waitFor();
   await measure("solver");
-  await page
-    .locator('input[accept=".pdf,.txt"]')
-    .setInputFiles({
-      name: "مرجع.txt",
-      mimeType: "text/plain",
-      buffer: Buffer.from(
-        await page.locator(".samples button span").first().innerText(),
-      ),
-    });
+  await page.locator(".grade select").selectOption({ index: 2 });
+  const puzzle = "احسب مساحة مربع طول ضلعه ٧ سم";
+  await page.locator("textarea").fill(puzzle);
+  let release;
+  const waitForCancel = new Promise((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    "**/api/solve",
+    async (route) => {
+      await waitForCancel;
+      await route.abort().catch(() => {});
+    },
+    { times: 1 },
+  );
+  await page.locator(".compose .go").click();
+  await page.locator(".processing .spinner").waitFor();
+  await button("إيقاف").click();
+  release();
+  await page.locator(".processing").waitFor({ state: "hidden" });
+  assert.equal(await page.locator("textarea").inputValue(), puzzle);
+  await page.locator("textarea").fill("");
+
+  await page.locator('input[accept=".pdf,.txt"]').setInputFiles({
+    name: "مرجع.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from(
+      await page.locator(".samples button span").first().innerText(),
+    ),
+  });
   await page.getByText("إزالة المراجع").waitFor();
   await page.locator(".samples button").first().click();
   await page.locator(".answerBox").waitFor();
@@ -110,6 +131,13 @@ try {
     .getByText(/الخطوة 2/)
     .waitFor();
   await measure("answer");
+  await page.route("**/api/solve/chat", (route) =>
+    route.fulfill({ json: { answer: "نصف $\\frac{1}{2}$ ثم $$x^2$$" } }),
+  );
+  await page.locator("textarea").fill("كيف؟");
+  await page.locator(".compose .go").click();
+  await page.locator(".assistant .katex-display").waitFor();
+  assert.equal(await page.locator(".assistant .katex").count(), 2);
   await button("مسألة جديدة").click();
   await page.locator(".samples").waitFor();
   await page.getByRole("link", { name: "التدريب" }).click();

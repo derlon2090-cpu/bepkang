@@ -2,11 +2,11 @@ import dotenv from "dotenv";
 import { createHash } from "node:crypto";
 import { closeDb, getDb } from ".";
 import { embedText } from "../ai/reference-memory";
-import { PLAYBOOK } from "../ai/competition-playbook";
+
 import { referenceExamples, type VisualSolutionRecord } from "./schema";
 dotenv.config({ path: ".env.local" });
 
-type Task = { id: string; title: string; category: string; archetype: keyof typeof PLAYBOOK; answer: string; strategy: string; trap: string };
+type Task = { id: string; title: string; category: string; archetype: string; answer: string; strategy: string; trap: string };
 
 const tasks: Task[] = [
   { id: "1-1", title: "القلائد", category: "العد والتجريد", archetype: "SET_DIFFERENCE_ABSTRACTION", answer: "أ", strategy: "اطرح الخرز المتبقي على خيطَي نورة وسارة من العدد الأصلي: 3 مربعات صفراء و3 مثلثات حمراء مفقودة، أي 6 خرزات لأصيل.", trap: "افصل اللون عن الشكل ولا تعدّ الخرز الظاهر بدل المفقود." },

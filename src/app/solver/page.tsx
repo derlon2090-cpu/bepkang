@@ -1,4 +1,7 @@
 "use client";
+import { MathText } from "@/components/MathText";
+import { gradeLevels } from "@/lib/grade-level";
+import { LoaderCircle, Square, Star } from "lucide-react";
 /* Native blob previews retain the source aspect ratio for SVG overlays. */
 /* eslint-disable @next/next/no-img-element */
 import { useState, useEffect, useRef } from "react";
@@ -22,8 +25,10 @@ import {
 import { bank } from "@/lib/kangaroo";
 
 type Result = {
+  canPromote?: boolean;
   solution: VisualSolution;
   report: {
+    archive?: { files: number; questions: number };
     read: number;
     skipped: number;
     library: number | null;
@@ -43,6 +48,10 @@ export default function Solver() {
     [messages, setMessages] = useState<Message[]>([]);
   const [index, setIndex] = useState(0),
     [play, setPlay] = useState(false);
+  const [grade, setGrade] = useState<string>(gradeLevels[0]);
+  const [approval, setApproval] = useState("");
+  const [notice, setNotice] = useState("");
+  const promotion = useRef<AbortController | null>(null);
   const camera = useRef<HTMLInputElement>(null);
   const active = useRef<AbortController | null>(null);
   const solution = result?.solution,
@@ -50,6 +59,35 @@ export default function Solver() {
     length = solution?.steps.length ?? 0;
   const file = attachment?.file,
     url = attachment?.url;
+  async function promote() {
+    if (!solution || promotion.current) return;
+    const controller = new AbortController();
+    promotion.current = controller;
+    setApproval("جارٍ الحفظ…");
+    try {
+      const response = await fetch("/api/references/promote", {
+        method: "POST",
+        signal: controller.signal,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ solution }),
+      });
+      const data = await response.json();
+      if (!controller.signal.aborted)
+        setApproval(
+          response.ok ? "تم اعتماد المرجع" : data.error || "تعذر الحفظ",
+        );
+    } catch {
+      if (!controller.signal.aborted) setApproval("تعذر الحفظ");
+    } finally {
+      if (promotion.current === controller) promotion.current = null;
+    }
+  }
+  function cancel() {
+    active.current?.abort();
+    active.current = null;
+    setBusy("");
+    setNotice("أوقفت التحليل. يمكنك تعديل السؤال وإعادة إرساله.");
+  }
   function setFile(next?: File) {
     setAttachment(
       next ? { file: next, url: URL.createObjectURL(next) } : undefined,
@@ -68,6 +106,10 @@ export default function Solver() {
       window.scrollTo(0, 0);
       active.current?.abort();
       active.current = null;
+      promotion.current?.abort();
+      promotion.current = null;
+      setApproval("");
+      setNotice("");
       setBusy("");
       setResult(undefined);
       setText("");
@@ -80,6 +122,7 @@ export default function Solver() {
     window.addEventListener("new-puzzle", reset);
     return () => {
       window.removeEventListener("new-puzzle", reset);
+      promotion.current?.abort();
       active.current?.abort();
     };
   }, []);
@@ -122,12 +165,14 @@ export default function Solver() {
     if (busy || (!input.trim() && (!file || solution))) return;
     const controller = new AbortController();
     active.current = controller;
+    setNotice("");
     const timer = setTimeout(() => controller.abort(), 59000);
     setError("");
     setBusy(solution ? "تحضير الشرح…" : "مقارنة المصادر وحل المسألة…");
     try {
       const form = new FormData();
       form.set("text", input);
+      form.set("grade", grade);
       form.set("deepMode", String(deep));
       form.set("pages", JSON.stringify(pages));
       if (file) form.set("image", file);
@@ -143,6 +188,7 @@ export default function Solver() {
                   solution,
                   references: result?.report.matches,
                   question: input,
+                  grade,
                   history: messages
                     .slice(-10)
                     .map((m) => ({ ...m, content: m.content.slice(0, 3000) })),
@@ -152,7 +198,7 @@ export default function Solver() {
         },
       );
       const data = await response.json().catch(() => null);
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) throw Error("توقف التحليل");
       if (!response.ok || !data)
         throw Error(data?.error || "لم يكتمل الطلب. حاول مجددًا.");
       if (solution) {
@@ -183,7 +229,7 @@ export default function Solver() {
       if (active.current === controller)
         setError(
           controller.signal.aborted
-            ? "توقف التحليل. يمكنك إعادة المحاولة."
+            ? "انتهت مهلة التحليل. أعد المحاولة."
             : e instanceof Error
               ? e.message
               : "تعذر الاتصال.",
@@ -218,7 +264,9 @@ export default function Solver() {
         <section className="lesson">
           <div className="paper">
             <span className="eyeline">{solution.category}</span>
-            <h2>{solution.problemSummary}</h2>
+            <h2>
+              <MathText value={solution.problemSummary} />
+            </h2>
             {url && (
               <div className="figure">
                 <img src={url} alt="المسألة" />
@@ -268,8 +316,12 @@ export default function Solver() {
               <b>
                 الخطوة {index + 1} من {length} · {step?.actionBadge}
               </b>
-              <h3>{step?.instruction}</h3>
-              <p dir="auto">{step?.stateAfterMove}</p>
+              <h3>
+                <MathText value={step?.instruction} />
+              </h3>
+              <p dir="auto">
+                <MathText value={step?.stateAfterMove} />
+              </p>
             </div>
             <div className="tools">
               <button
@@ -314,8 +366,10 @@ export default function Solver() {
               <ol>
                 {solution.steps.map((item, i) => (
                   <li key={i}>
-                    {item.instruction}
-                    <div dir="auto">{item.stateAfterMove}</div>
+                    <MathText value={item.instruction} />
+                    <div dir="auto">
+                      <MathText value={item.stateAfterMove} />
+                    </div>
                   </li>
                 ))}
               </ol>
@@ -324,17 +378,38 @@ export default function Solver() {
           <aside>
             <div className="paper answerBox">
               <small>الإجابة النهائية</small>
-              <h2 dir="auto">{solution.finalAnswer}</h2>
-              <p dir="auto">{solution.verificationExplanation}</p>
+              <h2 dir="auto">
+                <MathText value={solution.finalAnswer} />
+              </h2>
+              <p dir="auto">
+                <MathText value={solution.verificationExplanation} />
+              </p>
               <details>
                 <summary>كيف تحققنا؟</summary>
                 {solution.constraintsVerification.map((c, i) => (
                   <p key={i}>
-                    <b>{c.rule}</b> · {c.proof}
+                    <b>
+                      <MathText value={c.rule} />
+                    </b>{" "}
+                    · <MathText value={c.proof} />
                   </p>
                 ))}
               </details>
             </div>
+            {result?.canPromote && (
+              <div className="tools">
+                <button
+                  onClick={promote}
+                  disabled={
+                    approval === "تم اعتماد المرجع" || approval === "جارٍ الحفظ…"
+                  }
+                >
+                  <Star size={17} />
+                  اعتماد كمرجع تدريبي
+                </button>
+                <span role="status">{approval}</span>
+              </div>
+            )}
             {result && (
               <div className="paper refs">
                 <b>
@@ -348,6 +423,12 @@ export default function Solver() {
                     ? "المكتبة الخارجية غير متاحة"
                     : result.report.library + " مرجعًا محفوظًا"}
                 </p>
+                {result.report.archive && (
+                  <p>
+                    أرشيف كانجارو 2020–2024 · {result.report.archive.files} ملفًا
+                    · {result.report.archive.questions} سؤالًا مفهرسًا
+                  </p>
+                )}
                 {!!result.report.skipped && (
                   <p>تعذرت قراءة {result.report.skipped} صفحة دون نص.</p>
                 )}
@@ -370,7 +451,7 @@ export default function Solver() {
       )}
       {messages.map((m, i) => (
         <p className={"paper " + m.role} key={i}>
-          {m.content}
+          <MathText value={m.content} />
         </p>
       ))}
       <div
@@ -386,6 +467,20 @@ export default function Solver() {
           <button disabled={!!busy} onClick={() => setFile(undefined)}>
             <img width="72" src={url} alt="المرفق" /> ×
           </button>
+        )}
+        {!solution && (
+          <label className="grade">
+            مستوى السؤال
+            <select
+              value={grade}
+              disabled={!!busy}
+              onChange={(e) => setGrade(e.target.value)}
+            >
+              {gradeLevels.map((g) => (
+                <option key={g}>{g}</option>
+              ))}
+            </select>
+          </label>
         )}
         <textarea
           aria-label="السؤال"
@@ -404,6 +499,10 @@ export default function Solver() {
           }}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
+            if (e.key === "Escape" && sending) {
+              cancel();
+              return;
+            }
             if (
               e.key === "Enter" &&
               !e.shiftKey &&
@@ -480,16 +579,29 @@ export default function Solver() {
                   }}
                 />
               </label>
-              <button aria-pressed={deep} onClick={() => setDeep(!deep)}>
+              <button
+                disabled={!!busy}
+                aria-pressed={deep}
+                onClick={() => setDeep(!deep)}
+              >
                 <ShieldCheck size={18} />
                 تدقيق مستقل
               </button>
             </>
           )}
           {busy ? (
-            <button onClick={() => active.current?.abort()} disabled={!sending}>
-              {busy} {sending ? "×" : ""}
-            </button>
+            <div className="processing">
+              <span role="status">
+                <LoaderCircle className="spinner" size={23} />
+                {busy}
+              </span>
+              {sending && (
+                <button className="stop" onClick={cancel}>
+                  <Square size={13} fill="currentColor" />
+                  إيقاف
+                </button>
+              )}
+            </div>
           ) : (
             <button
               className="go"
@@ -509,6 +621,7 @@ export default function Solver() {
             </button>
           </p>
         )}
+        {notice && <p role="status">{notice}</p>}
         {error && (
           <p className="error" role="alert">
             {error}

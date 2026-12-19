@@ -770,3 +770,75 @@ input::placeholder {
     animation: none !important;
   }
 }
+.grade,
+.processing,
+.processing span {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-weight: 650;
+  font-size: 14px;
+  color: #065e40;
+}
+.grade select {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #f1fbf4;
+  font: inherit;
+  color: inherit;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 6px 12px;
+}
+.processing {
+  margin-inline-start: auto;
+  padding: 6px 10px;
+  grid-column: 1/-1;
+  justify-content: space-between;
+  background: #ebfaf1;
+  border-radius: 16px;
+  min-height: 52px;
+}
+.processing span {
+  flex: 1;
+  flex-wrap: nowrap;
+}
+.tools .processing .stop {
+  background: #fff;
+  border-color: #c89a93;
+  color: #932e20;
+}
+.spinner {
+  animation: turn 1s linear infinite;
+}
+@keyframes turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.formula {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  vertical-align: middle;
+  unicode-bidi: isolate;
+}
+.formula.block {
+  display: block;
+  text-align: center;
+}
+.formula .katex-display {
+  margin: 0.55em 0;
+}
+@media (max-width: 760px) {
+  .processing {
+    width: 100%;
+  }
+  .grade select {
+    font-size: 16px;
+  }
+  .processing span {
+    font-size: 13px;
+  }
+}

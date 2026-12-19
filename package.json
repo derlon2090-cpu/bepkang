@@ -13,6 +13,8 @@
     "db:seed": "tsx src/lib/db/seed.ts",
     "verify:setup": "tsx scripts/verify-setup.ts",
     "db:studio": "drizzle-kit studio",
+    "train:archive": "tsx scripts/train-archive.ts",
+    "test:archive": "tsx scripts/check-archive.ts",
     "train:ingest": "tsx scripts/ingest-archive.ts",
     "train:self": "tsx scripts/self-train.ts"
   },
@@ -23,6 +25,7 @@
     "dotenv": "^18.0.10",
     "drizzle-orm": "^0.44.5",
     "framer-motion": "^12.23.12",
+    "katex": "^0.19.1",
     "lucide-react": "^1.94.0",
     "next": "^16.4.6",
     "next-auth": "^5.0.0-beta.32",
