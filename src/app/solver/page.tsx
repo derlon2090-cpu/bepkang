@@ -1,8 +1,11 @@
 "use client";
+import Conversations from "@/components/solver/Conversations";
 import { MathText } from "@/components/MathText";
 import {
   type Result,
   type Entry,
+  type Message,
+  saveMessages,
   readSolution,
   savedList,
   saveSolution,
@@ -29,7 +32,6 @@ import {
 } from "lucide-react";
 import { bank } from "@/lib/kangaroo";
 
-type Message = { role: "assistant" | "user"; content: string };
 export default function Solver() {
   const [text, setText] = useState(""),
     [attachment, setAttachment] = useState<{ file: File; url: string }>(),
@@ -85,7 +87,8 @@ export default function Solver() {
       setError("");
       setNotice("");
       setText("");
-      setMessages([]);
+      setMessages(saved.messages ?? []);
+      setApproval("");
       window.scrollTo(0, 0);
     } catch {
       if (!controller.signal.aborted)
@@ -209,7 +212,10 @@ export default function Solver() {
     const controller = new AbortController();
     active.current = controller;
     setNotice("");
-    const timer = setTimeout(() => controller.abort(), 59000);
+    const timer = setTimeout(
+      () => controller.abort(),
+      solution ? 35000 : 145000,
+    );
     setError("");
     setBusy(solution ? "تحضير الشرح…" : "مقارنة المصادر وحل المسألة…");
     try {
@@ -245,17 +251,36 @@ export default function Solver() {
         throw Error(data?.error || "لم يكتمل الطلب. حاول مجددًا.");
       if (solution) {
         if (typeof data.answer !== "string") throw Error("تعذرت قراءة الشرح.");
-        setMessages([
+        const next: Message[] = [
           ...messages,
           { role: "user", content: input },
           { role: "assistant", content: data.answer },
-        ]);
+        ];
+        setMessages(next);
+        if (questionId !== undefined) {
+          try {
+            const entry = await saveMessages(
+              questionId,
+              next,
+              controller.signal,
+            );
+            if (!controller.signal.aborted)
+              setHistory((rows) => [
+                entry,
+                ...rows.filter((row) => row.id !== questionId),
+              ]);
+          } catch {
+            if (!controller.signal.aborted)
+              setStorageWarning("لم تُحفظ آخر رسائل المتابعة على هذا الجهاز.");
+          }
+        }
       } else {
         if (
           !Array.isArray(data.solution?.steps) ||
           !data.solution.steps.length ||
           !data.report?.verifiedBy ||
-          !data.solution.finalAnswer?.trim() ||
+          typeof data.solution.finalAnswer !== "string" ||
+          !data.solution.finalAnswer.trim() ||
           !data.solution.constraintsVerification?.length
         )
           throw Error("الرد غير مكتمل.");
@@ -307,437 +332,472 @@ export default function Solver() {
     }
   }
   return (
-    <main className={solution ? "studio solved" : "studio solver-start"}>
-      {solution && (
-        <div className="solution-bar">
-          <button onClick={() => window.dispatchEvent(new Event("new-puzzle"))}>
-            <ArrowRight size={18} />
-            رجوع لحل سؤال آخر
-          </button>
-          {questionId !== undefined && <b>السؤال رقم {questionId}</b>}
-        </div>
+    <div className={history.length ? "conversationLayout" : undefined}>
+      {!!history.length && (
+        <Conversations
+          rows={history}
+          current={questionId}
+          busy={!!busy}
+          reopen={reopen}
+        />
       )}
-      {storageWarning && <p role="status">{storageWarning}</p>}
-      {!solution ? (
-        <section className="intro">
-          <div>
-            <span className="eyeline">
-              <BookOpen size={17} />
-              كانجارو الرياضيات
-            </span>
-            <h1>
-              نفهم المسألة، <em>خطوة بخطوة.</em>
-            </h1>
-            <p>
-              أرسل السؤال كاملًا مع الخيارات. نعرض الحل بعد مطابقة الإجابة بمفتاح
-              في الأرشيف أو مرجعك المرفق.
-            </p>
-          </div>
-          <Geometry />
-        </section>
-      ) : (
-        <section className="lesson">
-          <div className="paper">
-            <span className="eyeline">{solution.category}</span>
-            <h2>
-              <MathText value={solution.problemSummary} />
-            </h2>
-            {url && (
-              <div className="figure">
-                <img src={url} alt="المسألة" />
-                {step && (
-                  <svg
-                    viewBox="0 0 1000 1000"
-                    preserveAspectRatio="none"
-                    key={index}
-                  >
-                    {step.box && (
-                      <rect
-                        x={step.box.xmin}
-                        y={step.box.ymin}
-                        width={Math.max(0, step.box.xmax - step.box.xmin)}
-                        height={Math.max(0, step.box.ymax - step.box.ymin)}
-                      />
-                    )}{" "}
-                    {step.toPoint && (
-                      <circle cx={step.toPoint.x} cy={step.toPoint.y} r="36" />
-                    )}
-                    {step.fromPoint && step.toPoint && (
-                      <line
-                        x1={step.fromPoint.x}
-                        y1={step.fromPoint.y}
-                        x2={step.toPoint.x}
-                        y2={step.toPoint.y}
-                      />
-                    )}
-                  </svg>
-                )}
-              </div>
-            )}
-            {result?.report.diagram && (
-              <details>
-                <summary>تحليل الشكل والمعطيات</summary>
-                <MathText value={result.report.diagram} />
-              </details>
-            )}
-            <div className="segments">
-              {solution.steps.map((s, i) => (
-                <button
-                  key={i}
-                  aria-label={"الخطوة " + (i + 1)}
-                  aria-pressed={i <= index}
-                  onClick={() => {
-                    setIndex(i);
-                    setPlay(false);
-                  }}
-                />
-              ))}
-            </div>
-            <div className="reveal" key={index} aria-live="polite">
-              <b>
-                الخطوة {index + 1} من {length} · {step?.actionBadge}
-              </b>
-              <h3>
-                <MathText value={step?.instruction} />
-              </h3>
-              <p dir="auto">
-                <MathText value={step?.stateAfterMove} />
-              </p>
-            </div>
-            <div className="tools">
-              <button
-                disabled={!index}
-                onClick={() => {
-                  setPlay(false);
-                  setIndex(index - 1);
-                }}
-              >
-                السابق
-              </button>
-              <button
-                onClick={() => {
-                  if (index === length - 1) {
-                    setIndex(0);
-                    setPlay(true);
-                  } else setPlay(!play);
-                }}
-              >
-                {index === length - 1
-                  ? "↻ إعادة"
-                  : play
-                    ? "Ⅱ إيقاف"
-                    : "▶ تشغيل"}
-              </button>
-              <button
-                disabled={index === length - 1}
-                onClick={() => {
-                  setPlay(false);
-                  setIndex(index + 1);
-                }}
-              >
-                التالي
-              </button>
-            </div>
-            <details
-              onToggle={(e) => {
-                if (e.currentTarget.open) setPlay(false);
-              }}
+      <main className={solution ? "studio solved" : "studio solver-start"}>
+        {solution && (
+          <div className="solution-bar">
+            <button
+              onClick={() => window.dispatchEvent(new Event("new-puzzle"))}
             >
-              <summary>عرض جميع خطوات الحل</summary>
-              <ol>
-                {solution.steps.map((item, i) => (
-                  <li key={i}>
-                    <MathText value={item.instruction} />
-                    <div dir="auto">
-                      <MathText value={item.stateAfterMove} />
-                    </div>
-                  </li>
-                ))}
-              </ol>
-            </details>
+              <ArrowRight size={18} />
+              رجوع لحل سؤال آخر
+            </button>
+            {questionId !== undefined && <b>السؤال رقم {questionId}</b>}
           </div>
-          <aside>
-            <div className="paper answerBox">
-              <small>الإجابة النهائية</small>
-              <h2 dir="auto">
-                <MathText value={solution.finalAnswer} />
-              </h2>
-              <p dir="auto">
-                <MathText value={solution.verificationExplanation} />
+        )}
+        {storageWarning && <p role="status">{storageWarning}</p>}
+        {!solution ? (
+          <section className="intro">
+            <div>
+              <span className="eyeline">
+                <BookOpen size={17} />
+                كانجارو الرياضيات
+              </span>
+              <h1>
+                نفهم المسألة، <em>خطوة بخطوة.</em>
+              </h1>
+              <p>
+                أرسل السؤال كاملًا مع الخيارات. نوضح مع الإجابة كيف تحقّقنا منها.
               </p>
-              <details>
-                <summary>كيف تحققنا؟</summary>
-                {solution.constraintsVerification.map((c, i) => (
-                  <p key={i}>
-                    <b>
-                      <MathText value={c.rule} />
-                    </b>{" "}
-                    · <MathText value={c.proof} />
-                  </p>
-                ))}
-              </details>
             </div>
-            {result?.canPromote && (
+            <Geometry />
+          </section>
+        ) : (
+          <section className="lesson">
+            <div className="paper">
+              <span className="eyeline">{solution.category}</span>
+              <h2>
+                <MathText value={solution.problemSummary} />
+              </h2>
+              {url && (
+                <div className="figure">
+                  <img src={url} alt="المسألة" />
+                  {step && (
+                    <svg
+                      viewBox="0 0 1000 1000"
+                      preserveAspectRatio="none"
+                      key={index}
+                    >
+                      {step.box && (
+                        <rect
+                          x={step.box.xmin}
+                          y={step.box.ymin}
+                          width={Math.max(0, step.box.xmax - step.box.xmin)}
+                          height={Math.max(0, step.box.ymax - step.box.ymin)}
+                        />
+                      )}{" "}
+                      {step.toPoint && (
+                        <circle
+                          cx={step.toPoint.x}
+                          cy={step.toPoint.y}
+                          r="36"
+                        />
+                      )}
+                      {step.fromPoint && step.toPoint && (
+                        <line
+                          x1={step.fromPoint.x}
+                          y1={step.fromPoint.y}
+                          x2={step.toPoint.x}
+                          y2={step.toPoint.y}
+                        />
+                      )}
+                    </svg>
+                  )}
+                </div>
+              )}
+              {result?.report.diagram && (
+                <details>
+                  <summary>تحليل الشكل والمعطيات</summary>
+                  <MathText value={result.report.diagram} />
+                </details>
+              )}
+              <div className="segments">
+                {solution.steps.map((s, i) => (
+                  <button
+                    key={i}
+                    aria-label={"الخطوة " + (i + 1)}
+                    aria-pressed={i <= index}
+                    onClick={() => {
+                      setIndex(i);
+                      setPlay(false);
+                    }}
+                  />
+                ))}
+              </div>
+              <div className="reveal" key={index} aria-live="polite">
+                <b>
+                  الخطوة {index + 1} من {length} · {step?.actionBadge}
+                </b>
+                <h3>
+                  <MathText value={step?.instruction} />
+                </h3>
+                <p dir="auto">
+                  <MathText value={step?.stateAfterMove} />
+                </p>
+              </div>
               <div className="tools">
                 <button
-                  onClick={promote}
-                  disabled={
-                    approval === "تم اعتماد المرجع" || approval === "جارٍ الحفظ…"
-                  }
+                  disabled={!index}
+                  onClick={() => {
+                    setPlay(false);
+                    setIndex(index - 1);
+                  }}
                 >
-                  <Star size={17} />
-                  اعتماد كمرجع تدريبي
+                  السابق
                 </button>
-                <span role="status">{approval}</span>
-              </div>
-            )}
-            {result && (
-              <div className="paper refs">
-                <b>
-                  <Files size={18} /> مصدر التحقق
-                </b>
-                <p>{result.report.verifiedBy}</p>
-                <p>
-                  {file ? "الصورة المرفقة" : "النص المدخل"} ·{" "}
-                  {result.report.read} صفحة مقروءة · {result.report.bank} تمرينًا
-                  ·{" "}
-                  {result.report.library === null
-                    ? "المكتبة الخارجية غير متاحة"
-                    : result.report.library + " مرجعًا محفوظًا"}
-                </p>
-                {result.report.archive && (
-                  <p>
-                    أرشيف كانجارو 2020–2024 · {result.report.archive.files} ملفًا
-                    · {result.report.archive.questions} سؤالًا مفهرسًا
-                  </p>
-                )}
-                {!!result.report.skipped && (
-                  <p>تعذرت قراءة {result.report.skipped} صفحة دون نص.</p>
-                )}
-
-                {result.report.matches.map((m, i) => (
-                  <details key={i}>
-                    <summary>
-                      {m.exact ? "تطابق نصي" : "تشابه فقط"} · {m.name}
-                      {m.page ? " · ص " + m.page : ""}
-                    </summary>
-                    <p>{m.excerpt}</p>
-                  </details>
-                ))}
-              </div>
-            )}
-          </aside>
-        </section>
-      )}
-      {messages.map((m, i) => (
-        <p className={"paper " + m.role} key={i}>
-          <MathText value={m.content} />
-        </p>
-      ))}
-      <div
-        className="paper compose"
-        aria-busy={!!busy}
-        onDragOver={(e) => e.preventDefault()}
-        onDrop={(e) => {
-          e.preventDefault();
-          if (!solution) void attach(Array.from(e.dataTransfer.files));
-        }}
-      >
-        {!solution && url && (
-          <button disabled={!!busy} onClick={() => setFile(undefined)}>
-            <img width="72" src={url} alt="المرفق" /> ×
-          </button>
-        )}
-        <textarea
-          ref={inputRef}
-          aria-label="السؤال"
-          placeholder={
-            solution
-              ? "اسألني عن خطوة أو طريقة أخرى…"
-              : "اكتب مسألة كانجارو هنا أو الصق صورة…"
-          }
-          value={text}
-          maxLength={solution ? 1000 : 6000}
-          onPaste={(e) => {
-            if (!solution && e.clipboardData.files.length) {
-              e.preventDefault();
-              void attach(Array.from(e.clipboardData.files));
-            }
-          }}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape" && sending) {
-              cancel();
-              return;
-            }
-            if (
-              e.key === "Enter" &&
-              !e.shiftKey &&
-              !e.nativeEvent.isComposing
-            ) {
-              e.preventDefault();
-              void send();
-            }
-          }}
-        />
-        <div className="tools">
-          {!solution && (
-            <>
-              <label>
-                <ImagePlus size={18} />
-                صورة
-                <input
-                  className="visually-hidden"
-                  type="file"
-                  disabled={!!busy}
-                  accept="image/*"
-                  onChange={(e) => {
-                    void attach(Array.from(e.target.files ?? []));
-                    e.target.value = "";
+                <button
+                  onClick={() => {
+                    if (index === length - 1) {
+                      setIndex(0);
+                      setPlay(true);
+                    } else setPlay(!play);
                   }}
-                />
-              </label>
-              <button
-                disabled={!!busy}
-                onClick={async () => {
-                  if (!navigator.mediaDevices?.getDisplayMedia) {
-                    camera.current?.click();
-                    return;
-                  }
-                  setBusy("التقاط الشاشة…");
-                  try {
-                    setFile(await captureScreen());
-                    setError("");
-                  } catch {
-                    setError(
-                      "لم يتم التقاط الشاشة. اسمح بالمشاركة أو ارفع صورة.",
-                    );
-                  } finally {
-                    setBusy("");
-                  }
+                >
+                  {index === length - 1
+                    ? "↻ إعادة"
+                    : play
+                      ? "Ⅱ إيقاف"
+                      : "▶ تشغيل"}
+                </button>
+                <button
+                  disabled={index === length - 1}
+                  onClick={() => {
+                    setPlay(false);
+                    setIndex(index + 1);
+                  }}
+                >
+                  التالي
+                </button>
+              </div>
+              <details
+                onToggle={(e) => {
+                  if (e.currentTarget.open) setPlay(false);
                 }}
               >
-                <Scan size={18} />
-                تصوير الشاشة
-              </button>
-              <input
-                ref={camera}
-                hidden
-                type="file"
-                accept="image/*"
-                capture="environment"
-                onChange={(e) => {
-                  void attach(Array.from(e.target.files ?? []));
-                  e.target.value = "";
-                }}
-              />
-              <label>
-                <Paperclip size={18} />
-                مراجع PDF / TXT
-                <input
-                  className="visually-hidden"
-                  multiple
-                  disabled={!!busy}
-                  type="file"
-                  accept=".pdf,.txt"
-                  onChange={(e) => {
-                    void attach(Array.from(e.target.files ?? []));
-                    e.target.value = "";
-                  }}
-                />
-              </label>
-              <button
-                disabled={!!busy}
-                aria-pressed={deep}
-                onClick={() => setDeep(!deep)}
-              >
-                <ShieldCheck size={18} />
-                تفكير أعمق
-              </button>
-            </>
-          )}
-          {busy ? (
-            <div className="processing">
-              <span role="status">
-                <LoaderCircle className="spinner" size={23} />
-                {busy}
-              </span>
-              {sending && (
-                <button className="stop" onClick={cancel}>
-                  <Square size={13} fill="currentColor" />
-                  إيقاف
-                </button>
-              )}
+                <summary>عرض جميع خطوات الحل</summary>
+                <ol>
+                  {solution.steps.map((item, i) => (
+                    <li key={i}>
+                      <MathText value={item.instruction} />
+                      <div dir="auto">
+                        <MathText value={item.stateAfterMove} />
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              </details>
             </div>
-          ) : (
-            <button
-              className="go"
-              disabled={!text.trim() && (!file || !!solution)}
-              onClick={() => send()}
-            >
-              {solution ? "إرسال" : "حلّ المسألة"} <ArrowLeft size={18} />
+            <aside>
+              <div className="paper answerBox">
+                <small>الإجابة النهائية</small>
+                <span className="verificationBadge">
+                  {
+                    {
+                      verified: "مُتحقَّق برمجيًا",
+                      consensus: "تحقق بالاتفاق",
+                      reference: "مطابق لمفتاح الإجابة",
+                      review: "تقديري · يحتاج مراجعة",
+                    }[result?.report.method ?? "review"]
+                  }
+                </span>
+                <h2 dir="auto">
+                  <MathText value={solution.finalAnswer} />
+                </h2>
+                <p dir="auto">
+                  <MathText value={solution.verificationExplanation} />
+                </p>
+                <details>
+                  <summary>أعد المحاولة بخطوات أبسط</summary>
+                  <ol>
+                    {solution.steps.map((item, i) => (
+                      <li key={i}>
+                        <MathText
+                          value={
+                            item.actionBadge +
+                            " · " +
+                            (item.instruction.split(/[.؟!]\s+/u)[0] ||
+                              item.stateAfterMove)
+                          }
+                        />
+                      </li>
+                    ))}
+                  </ol>
+                  <strong>
+                    النتيجة <MathText value={solution.finalAnswer} />
+                  </strong>
+                </details>
+                <details>
+                  <summary>كيف تحققنا؟</summary>
+                  {solution.constraintsVerification.map((c, i) => (
+                    <p key={i}>
+                      <b>
+                        <MathText value={c.rule} />
+                      </b>{" "}
+                      · <MathText value={c.proof} />
+                    </p>
+                  ))}
+                </details>
+              </div>
+              {result?.canPromote && (
+                <div className="tools">
+                  <button
+                    onClick={promote}
+                    disabled={
+                      approval === "تم اعتماد المرجع" ||
+                      approval === "جارٍ الحفظ…"
+                    }
+                  >
+                    <Star size={17} />
+                    اعتماد كمرجع تدريبي
+                  </button>
+                  <span role="status">{approval}</span>
+                </div>
+              )}
+              {result && (
+                <div className="paper refs">
+                  <b>
+                    <Files size={18} /> مصدر التحقق
+                  </b>
+                  <p>{result.report.verifiedBy}</p>
+                  <p>
+                    {file ? "الصورة المرفقة" : "النص المدخل"} ·{" "}
+                    {result.report.read} صفحة مقروءة · {result.report.bank}{" "}
+                    تمرينًا ·{" "}
+                    {result.report.library === null
+                      ? "المكتبة الخارجية غير متاحة"
+                      : result.report.library + " مرجعًا محفوظًا"}
+                  </p>
+                  {result.report.archive && (
+                    <p>
+                      أرشيف كانجارو 2020–2024 · {result.report.archive.files}{" "}
+                      ملفًا · {result.report.archive.questions} سؤالًا مفهرسًا
+                    </p>
+                  )}
+                  {!!result.report.skipped && (
+                    <p>تعذرت قراءة {result.report.skipped} صفحة دون نص.</p>
+                  )}
+
+                  {result.report.matches.map((m, i) => (
+                    <details key={i}>
+                      <summary>
+                        {m.exact ? "تطابق نصي" : "تشابه فقط"} · {m.name}
+                        {m.page ? " · ص " + m.page : ""}
+                      </summary>
+                      <p>{m.excerpt}</p>
+                    </details>
+                  ))}
+                </div>
+              )}
+            </aside>
+          </section>
+        )}
+        {messages.map((m, i) => (
+          <div className={"paper chatBubble " + m.role} key={i}>
+            <strong>{m.role === "user" ? "أنت" : "مساعد كانجارو"}</strong>
+            <MathText value={m.content} />
+          </div>
+        ))}
+        <div
+          className="paper compose"
+          aria-busy={!!busy}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault();
+            if (!solution) void attach(Array.from(e.dataTransfer.files));
+          }}
+        >
+          {!solution && url && (
+            <button disabled={!!busy} onClick={() => setFile(undefined)}>
+              <img width="72" src={url} alt="المرفق" /> ×
             </button>
+          )}
+          <textarea
+            ref={inputRef}
+            aria-label="السؤال"
+            placeholder={
+              solution
+                ? "اسألني عن خطوة أو طريقة أخرى…"
+                : "اكتب مسألة كانجارو هنا أو الصق صورة…"
+            }
+            value={text}
+            maxLength={solution ? 1000 : 6000}
+            onPaste={(e) => {
+              if (!solution && e.clipboardData.files.length) {
+                e.preventDefault();
+                void attach(Array.from(e.clipboardData.files));
+              }
+            }}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && sending) {
+                cancel();
+                return;
+              }
+              if (
+                e.key === "Enter" &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing
+              ) {
+                e.preventDefault();
+                void send();
+              }
+            }}
+          />
+          <div className="tools">
+            {!solution && (
+              <>
+                <label>
+                  <ImagePlus size={18} />
+                  صورة
+                  <input
+                    className="visually-hidden"
+                    type="file"
+                    disabled={!!busy}
+                    accept="image/*"
+                    onChange={(e) => {
+                      void attach(Array.from(e.target.files ?? []));
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+                <button
+                  disabled={!!busy}
+                  onClick={async () => {
+                    if (!navigator.mediaDevices?.getDisplayMedia) {
+                      camera.current?.click();
+                      return;
+                    }
+                    setBusy("التقاط الشاشة…");
+                    try {
+                      setFile(await captureScreen());
+                      setError("");
+                    } catch {
+                      setError(
+                        "لم يتم التقاط الشاشة. اسمح بالمشاركة أو ارفع صورة.",
+                      );
+                    } finally {
+                      setBusy("");
+                    }
+                  }}
+                >
+                  <Scan size={18} />
+                  تصوير الشاشة
+                </button>
+                <input
+                  ref={camera}
+                  hidden
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={(e) => {
+                    void attach(Array.from(e.target.files ?? []));
+                    e.target.value = "";
+                  }}
+                />
+                <label>
+                  <Paperclip size={18} />
+                  مراجع PDF / TXT
+                  <input
+                    className="visually-hidden"
+                    multiple
+                    disabled={!!busy}
+                    type="file"
+                    accept=".pdf,.txt"
+                    onChange={(e) => {
+                      void attach(Array.from(e.target.files ?? []));
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+                <button
+                  disabled={!!busy}
+                  aria-pressed={deep}
+                  onClick={() => setDeep(!deep)}
+                >
+                  <ShieldCheck size={18} />
+                  تفكير أعمق
+                </button>
+              </>
+            )}
+            {busy ? (
+              <div className="processing">
+                <span role="status">
+                  <LoaderCircle className="spinner" size={23} />
+                  {busy}
+                </span>
+                {sending && (
+                  <button className="stop" onClick={cancel}>
+                    <Square size={13} fill="currentColor" />
+                    إيقاف
+                  </button>
+                )}
+              </div>
+            ) : (
+              <button
+                className="go"
+                disabled={!text.trim() && (!file || !!solution)}
+                onClick={() => send()}
+              >
+                {solution ? "إرسال" : "حلّ المسألة"} <ArrowLeft size={18} />
+              </button>
+            )}
+          </div>
+          {!!pages.length && (
+            <p>
+              {[...new Set(pages.map((p) => p.name))].join("، ")} ·{" "}
+              {pages.length} صفحة · {pages.filter((p) => !p.text).length} بلا نص{" "}
+              <button disabled={!!busy} onClick={() => setPages([])}>
+                إزالة المراجع
+              </button>
+            </p>
+          )}
+          {notice && <p role="status">{notice}</p>}
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
           )}
         </div>
-        {!!pages.length && (
-          <p>
-            {[...new Set(pages.map((p) => p.name))].join("، ")} · {pages.length}{" "}
-            صفحة · {pages.filter((p) => !p.text).length} بلا نص{" "}
-            <button disabled={!!busy} onClick={() => setPages([])}>
-              إزالة المراجع
-            </button>
-          </p>
+        {!solution && (
+          <>
+            <p className="caption">
+              يبقى المرجع متاحًا حتى إزالته أو تحديث الصفحة. تُحفظ المحادثة وصورة
+              السؤال في هذا المتصفح على جهازك.
+            </p>
+            <h3 className="example-title">جرّب مثالًا مشروحًا</h3>
+            <div className="samples">
+              {[0, 3, 4].map((n, i) => (
+                <button
+                  disabled={!!busy || !!file}
+                  key={n}
+                  onClick={() => send(bank[n].prompt)}
+                >
+                  <b>
+                    {i === 0 ? (
+                      <Shapes />
+                    ) : i === 1 ? (
+                      <Lightbulb />
+                    ) : (
+                      <Grid2X2 />
+                    )}
+                    {bank[n].category}
+                    <ArrowLeft size={18} />
+                  </b>
+                  <span>{bank[n].prompt}</span>
+                </button>
+              ))}
+            </div>
+          </>
         )}
-        {notice && <p role="status">{notice}</p>}
-        {error && (
-          <p className="error" role="alert">
-            {error}
-          </p>
-        )}
-      </div>
-      {!solution && (
-        <>
-          <p className="caption">
-            يبقى المرجع متاحًا حتى إزالته أو تحديث الصفحة. يُحفظ الحل وصورة السؤال
-            في هذا المتصفح على جهازك.
-          </p>
-          {!!history.length && (
-            <details className="history paper">
-              <summary>سجل الحلول ({history.length})</summary>
-              <div>
-                {history.map((item) => (
-                  <button
-                    key={item.id}
-                    disabled={!!busy}
-                    onClick={() => reopen(item.id)}
-                  >
-                    <b>{item.id}</b>
-                    <span dir="auto">{item.question}</span>
-                    <ArrowLeft size={17} />
-                  </button>
-                ))}
-              </div>
-            </details>
-          )}
-          <h3 className="example-title">جرّب مثالًا مشروحًا</h3>
-          <div className="samples">
-            {[0, 3, 4].map((n, i) => (
-              <button
-                disabled={!!busy || !!file}
-                key={n}
-                onClick={() => send(bank[n].prompt)}
-              >
-                <b>
-                  {i === 0 ? <Shapes /> : i === 1 ? <Lightbulb /> : <Grid2X2 />}
-                  {bank[n].category}
-                  <ArrowLeft size={18} />
-                </b>
-                <span>{bank[n].prompt}</span>
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-    </main>
+      </main>
+    </div>
   );
 }

@@ -1,3 +1,6 @@
+import { derivedTask } from "@/lib/ai/derived";
+import { constraints } from "@/lib/ai/curriculum";
+import { cached, examplesFor, save, review } from "@/lib/ai/golden";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/auth";
@@ -21,7 +24,7 @@ import { bank } from "@/lib/kangaroo";
 import { exactText } from "@/lib/ai/archive-features";
 import { compare, examples } from "@/lib/sources";
 
-export const maxDuration = 60;
+export const maxDuration = 150;
 const fail = (error: string, status = 422) =>
   NextResponse.json({ error }, { status });
 export async function POST(request: Request) {
@@ -49,6 +52,10 @@ export async function POST(request: Request) {
       return fail("المرفق غير صالح.", 400);
 
     const canPromote = await hasAdminSession();
+    const memory =
+      !file && !pages.length
+        ? await cached(text).catch(() => undefined)
+        : undefined;
     const records = library();
     let image,
       query = text,
@@ -130,6 +137,7 @@ export async function POST(request: Request) {
       archive: archiveStats,
       diagram,
       verifiedBy: "",
+      method: "review",
       matches,
       read: readable.length,
       skipped: pages.length - readable.length,
@@ -141,6 +149,7 @@ export async function POST(request: Request) {
       !image &&
       [...daily, ...bank].find((x) => exactText(x.prompt) === canonical);
     if (known) {
+      report.method = "verified";
       report.verifiedBy = confirmEvidence(
         [{ source: known.source, answer: known.answer }, ...evidence],
         known.answer,
@@ -176,29 +185,86 @@ export async function POST(request: Request) {
         }),
       });
     }
-    report.verifiedBy = confirmEvidence(evidence);
+    const derived = !image ? derivedTask(text) : undefined;
+    if (derived?.answer)
+      evidence.unshift({
+        source: "فحص القيود والتعويض",
+        answer: derived.answer,
+      });
+    if (evidence.length) {
+      report.verifiedBy = confirmEvidence(evidence);
+      report.method = derived ? "verified" : "reference";
+    }
+    if (
+      memory &&
+      (!derived || memory.method === "verified") &&
+      (!evidence.length || memory.solution.finalAnswer === evidence[0].answer)
+    ) {
+      report.verifiedBy ||= "بنك الحلول المحفوظة";
+      if (!evidence.length) report.method = memory.method;
+      return NextResponse.json({
+        report,
+        solution: memory.solution,
+        canPromote,
+      });
+    }
+    if (!evidence.length && !process.env.DEEPSEEK_API_KEY)
+      throw Error("NO_KEY");
+    const few = await examplesFor(query).catch(() => "");
+
+    let reason = "";
     const solution = await solveQuestion(
       [image && text === query ? "" : text, transcription]
         .filter(Boolean)
         .join("\n"),
       image,
       deep,
-      archive
-        .map((x) =>
-          x.excerpt.replace(/^مفتاح نسخة الكتاب فقط.*?اعتماده\. /, ""),
-        )
-        .join("\n"),
+      few +
+        "\n" +
+        archive
+          .map((x) =>
+            x.excerpt.replace(/^مفتاح نسخة الكتاب فقط.*?اعتماده\. /, ""),
+          )
+          .join("\n"),
       grade,
       request.signal,
       independent,
       query,
-    );
-    confirmEvidence(evidence, solution.finalAnswer);
-    solution.constraintsVerification.push({
-      rule: "مطابقة مفتاح الإجابة",
-      proof: report.verifiedBy,
-      satisfied: true,
+      {
+        ...(derived ? constraints(derived) : { expected: evidence[0]?.answer }),
+        onFailure: (message) => {
+          reason = message;
+        },
+      },
+    ).catch(async (error) => {
+      if (derived && !pages.length && !request.signal.aborted)
+        await review(derived, reason || "لم يجتز التحقق").catch(() =>
+          console.warn("Review bank unavailable"),
+        );
+      throw error;
     });
+    if (evidence.length) {
+      confirmEvidence(evidence, solution.finalAnswer);
+      solution.constraintsVerification.push({
+        rule: derived ? "التحقق البرمجي" : "مطابقة مفتاح الإجابة",
+        proof: report.verifiedBy,
+        satisfied: true,
+      });
+    } else {
+      report.method = "consensus";
+      report.verifiedBy = "تطابقت الإجابة وأدلة القيود في مسارين مستقلين";
+    }
+    if (!image && !pages.length)
+      await save(
+        derived ?? {
+          prompt: text,
+          category: solution.category,
+          difficulty: "hard",
+          answer: evidence[0]?.answer,
+        },
+        solution,
+        derived ? "verified" : evidence.length ? "reference" : "consensus",
+      ).catch(() => console.warn("Solution cache unavailable"));
     return NextResponse.json({ report, solution, canPromote });
   } catch (e) {
     if (e instanceof Error && e.message === "NO_KEY")

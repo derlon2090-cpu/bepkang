@@ -30,7 +30,8 @@ const server = spawn(
   },
 );
 let browser;
-try {
+async function checkUI() {
+  const smoke = process.argv.includes("--smoke");
   browser = await chromium.launch({
     channel: process.env.TEST_BROWSER || "chrome",
     headless: true,
@@ -39,14 +40,15 @@ try {
   const page = await browser.newPage({ baseURL, reducedMotion: "reduce" });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  page.setDefaultTimeout(25000);
-  for (let n = 0; n < 45; n++) {
+  page.setDefaultTimeout(smoke ? 90000 : 25000);
+  for (let n = 0; n < (smoke ? 240 : 45); n++) {
     try {
       if ((await fetch(baseURL + "/login")).ok) break;
     } catch {}
     await new Promise((r) => setTimeout(r, 400));
   }
   async function measure(view) {
+    if (smoke) return;
     await page.evaluate(() => document.fonts.ready);
     for (const [width, height] of [
       [320, 640],
@@ -64,8 +66,8 @@ try {
       assert.ok(extra < 2, view + " " + width + " overflow " + extra);
       if (
         process.env.UI_SCREENSHOTS &&
-        width === 375 &&
-        ["login", "solver", "answer"].includes(view)
+        ((width === 375 && ["login", "solver", "answer"].includes(view)) ||
+          (width === 1440 && view === "history"))
       )
         await page.screenshot({
           path: join(tmpdir(), "kg-" + view + width + ".png"),
@@ -85,6 +87,20 @@ try {
   await page.locator("textarea").waitFor();
   await measure("solver");
   assert.equal(await page.locator(".grade select").count(), 0);
+  if (smoke) {
+    const response = page.waitForResponse((r) =>
+      r.url().endsWith("/api/solve"),
+    );
+    await page.locator(".samples button").first().click();
+    const result = await response;
+    assert.equal(result.status(), 200);
+    assert.equal((await result.json()).solution.finalAnswer, "14");
+    await page.locator(".answerBox h2").waitFor();
+    assert.equal(await page.locator(".answerBox h2").innerText(), "14");
+    assert.deepEqual(errors, []);
+    console.log("Authenticated /solver and /api/solve OK");
+    return;
+  }
   const puzzle = "احسب مساحة مربع طول ضلعه ٧ سم";
   await page.locator("textarea").fill(puzzle);
   let release;
@@ -128,6 +144,11 @@ try {
     "rgb(7, 62, 45)",
   );
   assert.equal(await page.locator(".answerBox h2").innerText(), "14");
+  await page.getByText("مُتحقَّق برمجيًا").waitFor();
+  await page.getByText("أعد المحاولة بخطوات أبسط").click();
+  assert.equal(await page.locator(".answerBox ol li").count(), 3);
+  assert.equal(await page.locator(".answerBox h2").innerText(), "14");
+  await page.getByText("أعد المحاولة بخطوات أبسط").click();
   assert.match(await page.locator(".refs").innerText(), /مرجع.txt/);
   await button("التالي").click();
   await page
@@ -151,10 +172,26 @@ try {
   await page.locator(".samples button").nth(1).click();
   await page.getByText("السؤال رقم 2").waitFor();
   await page.reload();
-  await page.locator(".history summary").click();
-  assert.equal(await page.locator(".history button").count(), 2);
+  await page.locator(".threadPanel .threadRow").first().waitFor();
+  assert.equal(await page.locator(".threadPanel .threadRow").count(), 2);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.locator(".threadTrigger").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("searchbox").fill("كيف");
+  assert.equal(await dialog.locator(".threadRow").count(), 1);
+  await dialog.getByRole("searchbox").fill("");
+  await dialog.getByRole("button", { name: "إغلاق المحادثات" }).click();
   await measure("history");
-  await page.locator(".history button").last().click();
+  await page.locator(".threadPanel .threadRow").last().click();
+  await page.locator(".assistant .katex-display").waitFor();
+  assert.equal(
+    await page
+      .locator(".user")
+      .last()
+      .innerText()
+      .then((text) => text.includes("كيف؟")),
+    true,
+  );
   await page.getByText("السؤال رقم 1").waitFor();
   assert.equal(await page.locator(".answerBox h2").innerText(), "14");
   await button("مسألة جديدة").click();
@@ -181,19 +218,16 @@ try {
     times: 1,
   });
   const testImage = await page.locator(".samples button").first().screenshot();
-  await page
-    .locator('input[accept="image/*"]:not([capture])')
-    .setInputFiles({
-      name: "test.png",
-      mimeType: "image/png",
-      buffer: testImage,
-    });
+  await page.locator('input[accept="image/*"]:not([capture])').setInputFiles({
+    name: "test.png",
+    mimeType: "image/png",
+    buffer: testImage,
+  });
   await page.locator(".compose img").waitFor();
   await page.locator(".compose .go").click();
   await page.getByText("السؤال رقم 3").waitFor();
   await page.reload();
-  await page.locator(".history summary").click();
-  await page.locator(".history button").first().click();
+  await page.locator(".threadPanel .threadRow").first().click();
   await page.getByText("السؤال رقم 3").waitFor();
   await page.locator(".figure img").evaluate((img) => img.decode());
   assert.match(await page.locator(".figure img").getAttribute("src"), /^blob:/);
@@ -235,6 +269,9 @@ try {
   console.log(
     "Authentication, reference match, step playback, progress, exam and logout OK",
   );
+}
+try {
+  await checkUI();
 } finally {
   await browser?.close();
   server.kill();

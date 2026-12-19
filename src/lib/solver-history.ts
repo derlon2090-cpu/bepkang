@@ -11,17 +11,26 @@ export type Result = {
     library: number | null;
     bank: number;
     matches: ReturnType<typeof compare>;
+    method?: "verified" | "consensus" | "reference" | "review";
     verifiedBy: string;
     diagram?: string;
   };
 };
+export type Message = { role: "user" | "assistant"; content: string };
 export type Saved = {
+  messages?: Message[];
   id: number;
   question: string;
   result: Result;
   file?: File;
 };
-export type Entry = Pick<Saved, "id" | "question">;
+export type Entry = Pick<Saved, "id" | "question"> & {
+  updated?: number;
+  category?: string;
+  preview?: string;
+  image?: boolean;
+  count?: number;
+};
 
 function open() {
   return new Promise<IDBDatabase>((resolve, reject) => {
@@ -58,11 +67,15 @@ export async function saveSolution(
         const add = tx
           .objectStore("solutions")
           .add({ question, result: { ...result, canPromote: false }, file });
-        const title = question.slice(0, 140);
+        const entry = {
+          question: question.slice(0, 140),
+          updated: Date.now(),
+          image: !!file,
+          category: result.solution.category,
+        };
         add.onsuccess = () =>
-          tx.objectStore("titles").add({ id: add.result, question: title });
-        tx.oncomplete = () =>
-          resolve({ id: Number(add.result), question: title });
+          tx.objectStore("titles").add({ id: add.result, ...entry });
+        tx.oncomplete = () => resolve({ id: Number(add.result), ...entry });
         tx.onabort = () => reject(tx.error ?? new Error("Cancelled"));
       });
     } finally {
@@ -88,6 +101,53 @@ async function read<T>(
   }
 }
 export const savedList = () =>
-  read<Entry[]>("titles", (s) => s.getAll()).then((rows) => rows.reverse());
+  read<Entry[]>("titles", (s) => s.getAll()).then((rows) =>
+    rows.sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0) || b.id - a.id),
+  );
+
+export async function saveMessages(
+  id: number,
+  messages: Message[],
+  signal: AbortSignal,
+) {
+  const db = await open();
+  try {
+    signal.throwIfAborted();
+    const tx = db.transaction(["solutions", "titles"], "readwrite");
+    const stop = () => tx.abort();
+    signal.addEventListener("abort", stop, { once: true });
+    try {
+      return await new Promise<Entry>((resolve, reject) => {
+        const store = tx.objectStore("solutions");
+        const read = store.get(id);
+        let entry: Entry;
+        read.onsuccess = () => {
+          const saved: Saved = read.result;
+          if (!saved) {
+            tx.abort();
+            return;
+          }
+          store.put({ ...saved, messages });
+          entry = {
+            id,
+            question: saved.question.slice(0, 140),
+            updated: Date.now(),
+            image: !!saved.file,
+            category: saved.result.solution.category,
+            preview: messages.at(-2)?.content.slice(0, 100),
+            count: messages.length / 2,
+          };
+          tx.objectStore("titles").put(entry);
+        };
+        tx.oncomplete = () => resolve(entry);
+        tx.onabort = () => reject(tx.error ?? new Error("Cancelled"));
+      });
+    } finally {
+      signal.removeEventListener("abort", stop);
+    }
+  } finally {
+    db.close();
+  }
+}
 export const readSolution = (id: number) =>
   read<Saved | undefined>("solutions", (s) => s.get(id));

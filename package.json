@@ -16,7 +16,10 @@
     "train:archive": "tsx scripts/train-archive.ts",
     "test:archive": "tsx scripts/check-archive.ts",
     "train:ingest": "tsx scripts/ingest-archive.ts",
-    "train:self": "tsx scripts/self-train.ts"
+    "train:self": "tsx scripts/self-train.ts",
+    "train:daily": "node scripts/check-ui.mjs --smoke && tsx scripts/daily-training.ts",
+    "train:init": "tsx scripts/daily-training.ts --init",
+    "test:training": "tsx scripts/check-training.ts"
   },
   "dependencies": {
     "@auth/drizzle-adapter": "^1.11.3",

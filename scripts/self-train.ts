@@ -1,3 +1,4 @@
+import {solveTextPuzzle} from "../src/lib/ai/visual-solver"
 import fs from "node:fs";
 const local=process.argv.includes("--local");
 const limitArg=process.argv.find(a=>a.startsWith("--limit="));
@@ -41,12 +42,7 @@ const generatedPuzzleSchema = z.object({
   socraticHints: z.array(z.string().min(3)).length(3),
 });
 
-const solverSchema = z.object({
-  finalAnswer: z.enum(["A", "B", "C", "D", "E"]),
-  verificationExplanation: z.string().min(20),
-  constraintsVerified: z.boolean(),
-  uniqueAnswer: z.boolean(),
-});
+type Checked = {finalAnswer:string;verificationExplanation:string}
 
 type GeneratedPuzzle = z.infer<typeof generatedPuzzleSchema>;
 const archetypes = Object.keys(PLAYBOOK) as (keyof typeof PLAYBOOK)[];
@@ -74,16 +70,16 @@ function normalizeAnswer(value: string) {
     .toLowerCase();
 }
 
-function hashPuzzle(puzzle: GeneratedPuzzle, sourceType: string) {
+function hashPuzzle(puzzle: GeneratedPuzzle) {
   return createHash("sha256")
-    .update(normalizeAnswer(puzzle.statement))
+    .update(normalizeAnswer(fullQuestion(puzzle)))
     .digest("hex");
 }
 
 function toRecord(
   puzzle: GeneratedPuzzle,
   sourceType: string,
-  verification: z.infer<typeof solverSchema>,
+  verification: Checked,
 ): VisualSolutionRecord {
   return {
     steps: [
@@ -118,7 +114,7 @@ async function generate<T extends z.ZodType>(
       const parsed = JSON.parse(
         await generateText({
           provider: "deepseek",
-          deep: schema === (solverSchema as z.ZodType),
+          deep: false,
           prompt:
             prompt +
             "\nأعد JSON حسب المخطط التالي، للتمارين الثلاثة غلف المصفوفة بمفتاح variations. للأسئلة اكتب خمسة خيارات متمايزة A–E خارج نص المسألة وأجب بحرف الخيار وحده.\n" +
@@ -145,21 +141,6 @@ async function generate<T extends z.ZodType>(
   throw new Error("تعذر توليد استجابة صالحة.");
 }
 
-async function verify(puzzle: GeneratedPuzzle) {
-  return generate(
-    [
-      "أنت مراجع مستقل لألغاز كانجارو. حل اللغز التالي من الصفر.",
-      "لا تعرف الإجابة التي اقترحها مولده. نفّذ محاكاة أو برهانًا رياضيًا داخليًا، وارفض اللغز إذا كان غامضًا أو له أكثر من إجابة.",
-      "أعد فقط JSON يوضح الإجابة، البرهان، وأن جميع القيود متحققة وأن الإجابة وحيدة.",
-      "افحص الخيارات الخمسة وبيّن استبعاد الأربعة الخاطئة. أعد الحرف الصحيح فقط في finalAnswer. الخيارات " +
-        JSON.stringify(puzzle.options),
-      "النص: " + puzzle.statement,
-      "المخطط البصري: " + puzzle.layoutSpec,
-      "القيود: " + puzzle.constraints.join(" | "),
-    ].join("\n"),
-    solverSchema,
-  );
-}
 
 async function saveVerified(
   puzzle: GeneratedPuzzle,
@@ -170,10 +151,8 @@ async function saveVerified(
     throw new Error("نمط غير معروف: " + puzzle.archetype);
   if (new Set(Object.values(puzzle.options).map(normalizeAnswer)).size !== 5)
     return false;
-  const checked = await verify(puzzle);
+  const checked = await solveTextPuzzle(fullQuestion(puzzle));
   if (
-    !checked.constraintsVerified ||
-    !checked.uniqueAnswer ||
     normalizeAnswer(checked.finalAnswer) !==
       normalizeAnswer(puzzle.intendedAnswer)
   )
@@ -182,7 +161,7 @@ async function saveVerified(
     puzzle.competition + " | " + puzzle.archetype + " | " + puzzle.statement;
   if(local){
     fs.mkdirSync("training-data/verified",{recursive:true});
-    const file="training-data/verified/"+hashPuzzle(puzzle,sourceType)+".json";
+    const file="training-data/verified/"+hashPuzzle(puzzle)+".json";
     if(fs.existsSync(file))return false;
     fs.writeFileSync(file,JSON.stringify({puzzle,sourceType,checked}),{flag:"wx"});
     return true;
@@ -190,7 +169,7 @@ async function saveVerified(
   const db=getDb();
   if(!db)throw Error("DATABASE_URL required");
   const embedding = await embedText(signature);
-  const imageHash = hashPuzzle(puzzle, sourceType);
+  const imageHash = hashPuzzle(puzzle);
   const inserted = await db
     .insert(referenceExamples)
     .values({

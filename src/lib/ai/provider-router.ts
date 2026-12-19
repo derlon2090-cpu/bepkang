@@ -1,6 +1,13 @@
+import { z } from "zod";
+export type Meter = (
+  model: string,
+  prompt: string,
+  limit: number,
+) => Promise<(input: number, output: number) => Promise<void>>;
 export type ProviderChoice = "auto" | "openai" | "deepseek";
 
 type TextRequest = {
+  meter?: Meter;
   signal?: AbortSignal;
   prompt: string;
   visionSchema?: Record<string, unknown>;
@@ -17,13 +24,19 @@ function configured(provider: ProviderChoice) {
 
 export function chooseProvider({
   image,
+  provider,
 }: Pick<TextRequest, "provider" | "image" | "deep">) {
-  const target = image ? "openai" : "deepseek";
+  const target = image
+    ? "openai"
+    : provider === "openai"
+      ? "openai"
+      : "deepseek";
   if (!configured(target)) throw new Error("خدمة التحليل غير متاحة.");
   return target;
 }
 
 export async function generateText({
+  meter,
   signal,
   prompt,
   visionSchema,
@@ -61,6 +74,8 @@ export async function generateText({
     throw new Error(
       "DeepSeek text routing does not accept images; choose OpenAI  for vision.",
     );
+  const limit = 1800;
+  const settle = await meter?.(model, prompt, limit);
   const response = await fetch(url, {
     signal: signal
       ? AbortSignal.any([signal, AbortSignal.timeout(26000)])
@@ -72,6 +87,7 @@ export async function generateText({
     },
     body: JSON.stringify({
       model,
+      ...(meter ? { max_tokens: limit } : {}),
       messages: [{ role: "user", content: isDeepSeek ? prompt : content }],
       response_format:
         image && visionSchema
@@ -87,10 +103,21 @@ export async function generateText({
     }),
   });
   if (!response.ok) throw new Error(selected + " API error " + response.status);
-  const payload = (await response.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
-  };
-  return payload.choices?.[0]?.message?.content ?? "";
+  const payload = await response.json();
+  if (settle) {
+    const usage = z
+      .object({
+        prompt_tokens: z.number().int().nonnegative(),
+        completion_tokens: z.number().int().nonnegative(),
+      })
+      .parse(payload?.usage);
+    await settle(usage.prompt_tokens, usage.completion_tokens);
+  }
+  return z
+    .string()
+    .trim()
+    .min(1)
+    .parse(payload?.choices?.[0]?.message?.content);
 }
 
 export async function embedWithOpenAI(text: string) {

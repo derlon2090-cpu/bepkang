@@ -62,3 +62,22 @@ export const referenceExamples = pgTable("reference_examples", {
 ]);
 
 export type VisualSolutionRecord = { steps: unknown; socraticHints: string[]; metadata?: Record<string, unknown> };
+
+export const trainingRuns=pgTable("training_runs",{
+ day:text("day").primaryKey(),status:text("status").notNull(),
+ attempts:integer("attempts").notNull().default(0),
+ inputTokens:integer("input_tokens").notNull().default(0),
+ outputTokens:integer("output_tokens").notNull().default(0),
+ costMicros:integer("cost_micros").notNull().default(0),
+ report:jsonb("report").notNull().default({}),benchmark:integer("benchmark"),revision:text("revision")
+})
+export const trainingExamples=pgTable("training_examples",{
+ hash:text("hash").primaryKey(),difficulty:text("difficulty").notNull(),archetype:text("archetype").notNull(),
+ task:jsonb("task").notNull(),solution:jsonb("solution").notNull(),method:text("method").notNull(),
+ createdAt:timestamp("created_at",{withTimezone:true}).notNull().defaultNow()
+})
+export const needsReview=pgTable("needs_review",{
+ hash:text("hash").primaryKey(),task:jsonb("task").notNull(),reason:text("reason").notNull(),
+ failures:integer("failures").notNull().default(1),updatedAt:timestamp("updated_at",{withTimezone:true}).notNull().defaultNow(),
+ resolved:boolean("resolved").notNull().default(false)
+})

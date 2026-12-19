@@ -36,7 +36,7 @@ export const PLAYBOOK = {
 export type Archetype = keyof typeof PLAYBOOK;
 export function inferArchetype(text: string): Archetype {
   if (
-    /محيط|زاوي|مساح|مثلث|مستطيل|مربع|تناظر|انعكاس|طيّ|شبكة مكعب|مظلل|cube|angle|area|perimeter|square|triangle|fold|rotation|symmetr|shaded/i.test(
+    /محيط|زاوي|مساح|مثلث|مستطيل|مربع|تناظر|تدوير|دوران|انعكاس|طيّ|شبكة مكعب|مظلل|cube|angle|area|perimeter|square|triangle|fold|rotation|symmetr|shaded/i.test(
       text,
     )
   )
