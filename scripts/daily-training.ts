@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { initLibrary } from "./init-library";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { today } from "../src/lib/daily";
@@ -199,11 +200,7 @@ async function main() {
     return;
   }
   if (process.argv.includes("--init")) {
-    const schema = readFileSync("scripts/training.sql", "utf8");
-    await db.transaction(async (tx) => {
-      for (const statement of schema.split(";").filter((x) => x.trim()))
-        await tx.execute(sql.raw(statement));
-    });
+    await initLibrary(db);
     return;
   }
   if (!process.env.DEEPSEEK_API_KEY || !process.env.OPENAI_API_KEY)
