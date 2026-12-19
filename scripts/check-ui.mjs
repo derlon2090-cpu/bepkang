@@ -89,15 +89,19 @@ async function checkUI() {
   await page.locator("textarea").waitFor();
   await measure("solver");
   assert.equal(await page.locator(".grade select").count(), 0);
+  const garden =
+    "حديقة مستطيلة طولها 5 م وعرضها 3 م. تركنا فتحة طولها متران للباب. كم مترًا من السياج نحتاج؟";
+  const farm = "في مزرعة 8 من الدجاج والأرانب، مجموع أرجلها 22. كم أرنبًا فيها؟";
+  async function submit(question) {
+    await page.locator("textarea").fill(question);
+    await page.locator(".compose .go").click();
+  }
   if (smoke) {
     const response = page.waitForResponse((r) =>
       r.url().endsWith("/api/solve"),
     );
     const live = process.argv.includes("--with-library");
-    await page
-      .locator(".samples button")
-      .nth(live ? 1 : 0)
-      .click();
+    await submit(live ? farm : garden);
     const result = await response;
     assert.equal(result.status(), 200);
     const data = await result.json();
@@ -149,12 +153,10 @@ async function checkUI() {
   await page.locator('input[accept=".pdf,.txt"]').setInputFiles({
     name: "مرجع.txt",
     mimeType: "text/plain",
-    buffer: Buffer.from(
-      await page.locator(".samples button span").first().innerText(),
-    ),
+    buffer: Buffer.from(garden),
   });
   await page.getByText("إزالة المراجع").waitFor();
-  await page.locator(".samples button").first().click();
+  await submit(garden);
   await page.locator(".answerBox").waitFor();
   await button("إعادة فحص الاتصال").waitFor();
   await page.route(
@@ -196,20 +198,22 @@ async function checkUI() {
   );
   await button("رجوع لحل سؤال آخر").click();
   await button("إزالة المراجع").waitFor();
-  await page.locator(".samples button").nth(1).click();
+  await submit(farm);
   await page.getByText("السؤال رقم 2").waitFor();
   await page.reload();
   await page.locator(".threadPanel .threadRow").first().waitFor();
   assert.equal(await page.locator(".threadPanel .threadRow").count(), 2);
   await page.setViewportSize({ width: 375, height: 812 });
-  await page.locator(".threadTrigger").click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("searchbox").fill("كيف");
-  assert.equal(await dialog.locator(".threadRow").count(), 1);
-  await dialog.getByRole("searchbox").fill("");
-  await dialog.getByRole("button", { name: "إغلاق المحادثات" }).click();
+  const search = page.getByRole("searchbox");
+  await search.fill("كيف");
+  assert.equal(await page.locator(".threadRow").count(), 1);
+  await button("تثبيت المحادثة").click();
+  await button("إلغاء التثبيت").waitFor();
+  await page.reload();
+  await button("إلغاء التثبيت").waitFor();
+  assert.match(await page.locator(".threadRow").first().innerText(), /حديقة/);
   await measure("history");
-  await page.locator(".threadPanel .threadRow").last().click();
+  await page.locator(".threadRow").first().click();
   await page.locator(".assistant .katex-display").waitFor();
   assert.equal(
     await page
@@ -222,7 +226,10 @@ async function checkUI() {
   await page.getByText("السؤال رقم 1").waitFor();
   assert.equal(await page.locator(".answerBox h2").innerText(), "14");
   await button("مسألة جديدة").click();
-  await page.locator(".samples").waitFor();
+  await button("إلغاء التثبيت").click();
+  await page
+    .locator(".threadCard[data-pinned=true]")
+    .waitFor({ state: "hidden" });
   // Use a real stored answer shape with a synthetic image to check IndexedDB Blob restoration.
   const stored = await page.evaluate(
     async () =>
@@ -244,7 +251,7 @@ async function checkUI() {
   await page.route("**/api/solve", (route) => route.fulfill({ json: stored }), {
     times: 1,
   });
-  const testImage = await page.locator(".samples button").first().screenshot();
+  const testImage = await page.locator(".threadRow").first().screenshot();
   await page.locator('input[accept="image/*"]:not([capture])').setInputFiles({
     name: "test.png",
     mimeType: "image/png",
@@ -262,6 +269,44 @@ async function checkUI() {
   await page.getByText(stored.report.diagram).waitFor();
   await button("رجوع لحل سؤال آخر").click();
   assert.equal(await page.locator(".compose img").count(), 0);
+  await page.locator(".deleteThread").first().click();
+  await button("إلغاء").click();
+  assert.equal(await page.locator(".threadCard").count(), 3);
+  await page.locator(".deleteThread").first().click();
+  await button("تأكيد الحذف").click();
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  await page.reload();
+  await page.locator(".threadCard").first().waitFor();
+  assert.equal(await page.locator(".threadCard").count(), 2);
+  // Turn the older fixture into a legacy answer and confirm that it cannot be displayed.
+  const deleted = await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open("kangaroo-solutions");
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    try {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction("solutions", "readwrite");
+        const store = tx.objectStore("solutions");
+        const removed = store.get(3);
+        const legacy = store.get(1);
+        legacy.onsuccess = () => {
+          legacy.result.result.report.method = "review";
+          store.put(legacy.result);
+        };
+        tx.oncomplete = () => resolve(removed.result === undefined);
+        tx.onabort = () => reject(tx.error);
+      });
+    } finally {
+      db.close();
+    }
+  });
+  assert.equal(deleted, true);
+  await page.locator(".threadRow").filter({ hasText: "حديقة" }).click();
+  await page.getByText(/لم يثبت الحل المحفوظ/).waitFor();
+  assert.equal(await page.locator(".answerBox").count(), 0);
+  assert.equal(await page.locator("textarea").inputValue(), garden);
   await page.getByRole("link", { name: "التدريب" }).click();
   await page.getByRole("button", { name: /7–8/ }).click();
   await page.locator(".entry").fill("٩٩٩");

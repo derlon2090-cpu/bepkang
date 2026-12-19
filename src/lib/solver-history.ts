@@ -25,6 +25,7 @@ export type Saved = {
   file?: File;
 };
 export type Entry = Pick<Saved, "id" | "question"> & {
+  pinned?: boolean;
   updated?: number;
   category?: string;
   preview?: string;
@@ -105,6 +106,36 @@ export const savedList = () =>
     rows.sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0) || b.id - a.id),
   );
 
+export async function changeConversation(
+  id: number,
+  action: "pin" | "unpin" | "delete",
+) {
+  const db = await open();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(["titles", "solutions"], "readwrite");
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error ?? new Error("Missing conversation"));
+      const titles = tx.objectStore("titles");
+      if (action === "delete") {
+        titles.delete(id);
+        tx.objectStore("solutions").delete(id);
+        return;
+      }
+      const read = titles.get(id);
+      read.onsuccess = () => {
+        if (!read.result) {
+          tx.abort();
+          return;
+        }
+        titles.put({ ...read.result, pinned: action === "pin" });
+      };
+    });
+  } finally {
+    db.close();
+  }
+}
+
 export async function saveMessages(
   id: number,
   messages: Message[],
@@ -137,7 +168,12 @@ export async function saveMessages(
             preview: messages.at(-2)?.content.slice(0, 100),
             count: messages.length / 2,
           };
-          tx.objectStore("titles").put(entry);
+          const titles = tx.objectStore("titles");
+          const previous = titles.get(id);
+          previous.onsuccess = () => {
+            entry.pinned = previous.result?.pinned;
+            titles.put(entry);
+          };
         };
         tx.oncomplete = () => resolve(entry);
         tx.onabort = () => reject(tx.error ?? new Error("Cancelled"));
