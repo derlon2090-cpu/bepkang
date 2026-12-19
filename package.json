@@ -20,6 +20,7 @@
     "train:self": "tsx scripts/self-train.ts",
     "train:daily": "node scripts/check-ui.mjs --smoke && tsx scripts/daily-training.ts",
     "train:init": "tsx scripts/daily-training.ts --init",
+    "train:sync": "tsx scripts/sync-library.ts",
     "test:training": "tsx scripts/check-training.ts"
   },
   "dependencies": {

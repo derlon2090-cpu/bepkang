@@ -9,7 +9,7 @@ export async function embedText(text: string) {
 }
 
 async function readLibrary(db: NonNullable<ReturnType<typeof getDb>>) {
-  return db
+  const references = await db
     .select({
       id: referenceExamples.id,
       pattern: referenceExamples.puzzlePatternDescription,
@@ -24,6 +24,22 @@ async function readLibrary(db: NonNullable<ReturnType<typeof getDb>>) {
     })
     .from(referenceExamples)
     .where(eq(referenceExamples.competition, "KANGAROO"));
+  const examples = await db.execute<{
+    id: string;
+    pattern: string;
+    strategy: string;
+  }>(sql`
+    select hash as id,task->>'prompt' as pattern,solution->>'verificationExplanation' as strategy
+    from training_examples where method='verified' order by created_at desc limit 100`);
+  return [
+    ...references,
+    ...examples.map((row) => ({
+      ...row,
+      source: "TRAINING_VERIFIED",
+      answer: null,
+      file: "تمرين متحقّق · " + row.id.slice(0, 8),
+    })),
+  ];
 }
 
 export function databaseErrorCode(error: unknown) {

@@ -20,8 +20,12 @@ function run(name) {
   return result.status ?? 1;
 }
 writeSync(log, new Date().toISOString() + "\n");
-const code =
+let code =
   (!existsSync(".next/BUILD_ID") && run("build")) || run("train:daily");
+if (code === 0 || code === 2) {
+  const sync = run("train:sync");
+  if (sync && !code) code = sync;
+}
 if (code) {
   const text =
     code === 2
