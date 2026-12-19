@@ -1,12 +1,17 @@
 "use client";
 import { MathText } from "@/components/MathText";
-import { gradeLevels } from "@/lib/grade-level";
-import { LoaderCircle, Square, Star } from "lucide-react";
+import {
+  type Result,
+  type Entry,
+  readSolution,
+  savedList,
+  saveSolution,
+} from "@/lib/solver-history";
+import { ArrowRight, LoaderCircle, Square, Star } from "lucide-react";
 /* Native blob previews retain the source aspect ratio for SVG overlays. */
 /* eslint-disable @next/next/no-img-element */
 import { useState, useEffect, useRef } from "react";
-import type { VisualSolution } from "@/lib/ai/visual-solver";
-import type { Page, compare } from "@/lib/sources";
+import type { Page } from "@/lib/sources";
 import { readPages } from "@/lib/read-pages";
 import { compressImage, captureScreen } from "@/lib/image-compress";
 import { Geometry } from "@/components/Brand";
@@ -24,18 +29,6 @@ import {
 } from "lucide-react";
 import { bank } from "@/lib/kangaroo";
 
-type Result = {
-  canPromote?: boolean;
-  solution: VisualSolution;
-  report: {
-    archive?: { files: number; questions: number };
-    read: number;
-    skipped: number;
-    library: number | null;
-    bank: number;
-    matches: ReturnType<typeof compare>;
-  };
-};
 type Message = { role: "assistant" | "user"; content: string };
 export default function Solver() {
   const [text, setText] = useState(""),
@@ -48,7 +41,10 @@ export default function Solver() {
     [messages, setMessages] = useState<Message[]>([]);
   const [index, setIndex] = useState(0),
     [play, setPlay] = useState(false);
-  const [grade, setGrade] = useState<string>(gradeLevels[0]);
+  const [history, setHistory] = useState<Entry[]>([]);
+  const [questionId, setQuestionId] = useState<number>();
+  const [storageWarning, setStorageWarning] = useState("");
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const [approval, setApproval] = useState("");
   const [notice, setNotice] = useState("");
   const promotion = useRef<AbortController | null>(null);
@@ -59,6 +55,48 @@ export default function Solver() {
     length = solution?.steps.length ?? 0;
   const file = attachment?.file,
     url = attachment?.url;
+  useEffect(() => {
+    let mounted = true;
+    savedList()
+      .then((rows) => {
+        if (mounted) setHistory(rows);
+      })
+      .catch(() => {
+        if (mounted) setStorageWarning("تعذّر فتح سجل الحلول في هذا المتصفح.");
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+  async function reopen(id: number) {
+    if (active.current || busy) return;
+    const controller = new AbortController();
+    active.current = controller;
+    setBusy("فتح الحل…");
+    try {
+      const saved = await readSolution(id);
+      if (!saved) throw Error();
+      if (controller.signal.aborted) return;
+      setFile(saved.file);
+      setResult(saved.result);
+      setQuestionId(id);
+      setIndex(0);
+      setPlay(false);
+      setError("");
+      setNotice("");
+      setText("");
+      setMessages([]);
+      window.scrollTo(0, 0);
+    } catch {
+      if (!controller.signal.aborted)
+        setError("تعذّر فتح الحل المحفوظ على هذا الجهاز.");
+    } finally {
+      if (active.current === controller) {
+        active.current = null;
+        setBusy("");
+      }
+    }
+  }
   async function promote() {
     if (!solution || promotion.current) return;
     const controller = new AbortController();
@@ -112,6 +150,10 @@ export default function Solver() {
       setNotice("");
       setBusy("");
       setResult(undefined);
+      setQuestionId(undefined);
+      requestAnimationFrame(() =>
+        inputRef.current?.focus({ preventScroll: true }),
+      );
       setText("");
       setError("");
       setMessages([]);
@@ -162,7 +204,8 @@ export default function Solver() {
     }
   }
   async function send(input = text) {
-    if (busy || (!input.trim() && (!file || solution))) return;
+    if (active.current || busy || (!input.trim() && (!file || solution)))
+      return;
     const controller = new AbortController();
     active.current = controller;
     setNotice("");
@@ -172,7 +215,7 @@ export default function Solver() {
     try {
       const form = new FormData();
       form.set("text", input);
-      form.set("grade", grade);
+
       form.set("deepMode", String(deep));
       form.set("pages", JSON.stringify(pages));
       if (file) form.set("image", file);
@@ -188,7 +231,6 @@ export default function Solver() {
                   solution,
                   references: result?.report.matches,
                   question: input,
-                  grade,
                   history: messages
                     .slice(-10)
                     .map((m) => ({ ...m, content: m.content.slice(0, 3000) })),
@@ -212,10 +254,32 @@ export default function Solver() {
         if (
           !Array.isArray(data.solution?.steps) ||
           !data.solution.steps.length ||
-          !data.report
+          !data.report?.verifiedBy ||
+          !data.solution.finalAnswer?.trim() ||
+          !data.solution.constraintsVerification?.length
         )
           throw Error("الرد غير مكتمل.");
         setIndex(0);
+        try {
+          const entry = await saveSolution(
+            file ? data.solution.problemSummary : input.trim(),
+            data,
+            file,
+            controller.signal,
+          );
+          if (controller.signal.aborted) throw Error();
+          setHistory((rows) => [
+            entry,
+            ...rows.filter((r) => r.id !== entry.id),
+          ]);
+          setQuestionId(entry.id);
+          setStorageWarning("");
+        } catch {
+          if (controller.signal.aborted) throw Error("توقف الحفظ");
+          setStorageWarning(
+            "ظهر الحل، لكن تعذّر حفظه على هذا الجهاز. تحقّق من مساحة المتصفح.",
+          );
+        }
         setResult(data);
         setPlay(!window.matchMedia("(prefers-reduced-motion: reduce)").matches);
       }
@@ -244,6 +308,16 @@ export default function Solver() {
   }
   return (
     <main className={solution ? "studio solved" : "studio solver-start"}>
+      {solution && (
+        <div className="solution-bar">
+          <button onClick={() => window.dispatchEvent(new Event("new-puzzle"))}>
+            <ArrowRight size={18} />
+            رجوع لحل سؤال آخر
+          </button>
+          {questionId !== undefined && <b>السؤال رقم {questionId}</b>}
+        </div>
+      )}
+      {storageWarning && <p role="status">{storageWarning}</p>}
       {!solution ? (
         <section className="intro">
           <div>
@@ -255,7 +329,8 @@ export default function Solver() {
               نفهم المسألة، <em>خطوة بخطوة.</em>
             </h1>
             <p>
-              اكتب سؤالك أو أضف صورته. يمكنك إرفاق مراجع لمقارنة نصّ المسألة بها.
+              أرسل السؤال كاملًا مع الخيارات. نعرض الحل بعد مطابقة الإجابة بمفتاح
+              في الأرشيف أو مرجعك المرفق.
             </p>
           </div>
           <Geometry />
@@ -298,6 +373,12 @@ export default function Solver() {
                   </svg>
                 )}
               </div>
+            )}
+            {result?.report.diagram && (
+              <details>
+                <summary>تحليل الشكل والمعطيات</summary>
+                <MathText value={result.report.diagram} />
+              </details>
             )}
             <div className="segments">
               {solution.steps.map((s, i) => (
@@ -413,8 +494,9 @@ export default function Solver() {
             {result && (
               <div className="paper refs">
                 <b>
-                  <Files size={18} /> مطابقة المصادر
+                  <Files size={18} /> مصدر التحقق
                 </b>
+                <p>{result.report.verifiedBy}</p>
                 <p>
                   {file ? "الصورة المرفقة" : "النص المدخل"} ·{" "}
                   {result.report.read} صفحة مقروءة · {result.report.bank} تمرينًا
@@ -432,9 +514,7 @@ export default function Solver() {
                 {!!result.report.skipped && (
                   <p>تعذرت قراءة {result.report.skipped} صفحة دون نص.</p>
                 )}
-                {!result.report.matches.some((m) => m.exact) && (
-                  <p>لم نجد تطابقًا نصيًا يثبت المصدر.</p>
-                )}
+
                 {result.report.matches.map((m, i) => (
                   <details key={i}>
                     <summary>
@@ -468,21 +548,8 @@ export default function Solver() {
             <img width="72" src={url} alt="المرفق" /> ×
           </button>
         )}
-        {!solution && (
-          <label className="grade">
-            مستوى السؤال
-            <select
-              value={grade}
-              disabled={!!busy}
-              onChange={(e) => setGrade(e.target.value)}
-            >
-              {gradeLevels.map((g) => (
-                <option key={g}>{g}</option>
-              ))}
-            </select>
-          </label>
-        )}
         <textarea
+          ref={inputRef}
           aria-label="السؤال"
           placeholder={
             solution
@@ -585,7 +652,7 @@ export default function Solver() {
                 onClick={() => setDeep(!deep)}
               >
                 <ShieldCheck size={18} />
-                تدقيق مستقل
+                تفكير أعمق
               </button>
             </>
           )}
@@ -631,9 +698,27 @@ export default function Solver() {
       {!solution && (
         <>
           <p className="caption">
-            تُفحص المراجع النصية عند الحل، وتُرسل المقاطع الأقرب لخدمة التحليل.
-            تبقى الملفات في الجلسة حتى إزالتها.
+            يبقى المرجع متاحًا حتى إزالته أو تحديث الصفحة. يُحفظ الحل وصورة السؤال
+            في هذا المتصفح على جهازك.
           </p>
+          {!!history.length && (
+            <details className="history paper">
+              <summary>سجل الحلول ({history.length})</summary>
+              <div>
+                {history.map((item) => (
+                  <button
+                    key={item.id}
+                    disabled={!!busy}
+                    onClick={() => reopen(item.id)}
+                  >
+                    <b>{item.id}</b>
+                    <span dir="auto">{item.question}</span>
+                    <ArrowLeft size={17} />
+                  </button>
+                ))}
+              </div>
+            </details>
+          )}
           <h3 className="example-title">جرّب مثالًا مشروحًا</h3>
           <div className="samples">
             {[0, 3, 4].map((n, i) => (

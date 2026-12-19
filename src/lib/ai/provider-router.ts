@@ -3,6 +3,7 @@ export type ProviderChoice = "auto" | "openai" | "deepseek";
 type TextRequest = {
   signal?: AbortSignal;
   prompt: string;
+  visionSchema?: Record<string, unknown>;
   provider?: ProviderChoice;
   deep?: boolean;
   image?: { base64: string; mimeType: string };
@@ -25,6 +26,7 @@ export function chooseProvider({
 export async function generateText({
   signal,
   prompt,
+  visionSchema,
   provider = "auto",
   deep = false,
   image,
@@ -50,7 +52,10 @@ export async function generateText({
   if (image && !isDeepSeek)
     content.push({
       type: "image_url",
-      image_url: { url: "data:" + image.mimeType + ";base64," + image.base64 },
+      image_url: {
+        detail: "high",
+        url: "data:" + image.mimeType + ";base64," + image.base64,
+      },
     });
   if (image && isDeepSeek)
     throw new Error(
@@ -68,7 +73,17 @@ export async function generateText({
     body: JSON.stringify({
       model,
       messages: [{ role: "user", content: isDeepSeek ? prompt : content }],
-      response_format: { type: "json_object" },
+      response_format:
+        image && visionSchema
+          ? {
+              type: "json_schema",
+              json_schema: {
+                name: "kangaroo_reading",
+                strict: true,
+                schema: visionSchema,
+              },
+            }
+          : { type: "json_object" },
     }),
   });
   if (!response.ok) throw new Error(selected + " API error " + response.status);

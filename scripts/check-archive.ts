@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { archiveStats, lookupArchive } from "../src/lib/ai/archive";
+import {
+  choiceToken,
+  archiveEvidence,
+  confirmEvidence,
+  pageEvidence,
+} from "../src/lib/ai/verification";
+import { archiveStats, inferLevel, lookupArchive } from "../src/lib/ai/archive";
 import index from "../src/lib/ai/kangaroo-index.json";
 assert.equal(archiveStats.files, 25);
 assert.equal(index.length, 720);
@@ -11,6 +17,40 @@ const example = lookupArchive(
 assert.ok(example.some((m) => m.page === 3 && m.name.includes("2024")));
 assert.ok(example.every((m) => !m.exact));
 assert.equal(lookupArchive("سؤال عن السفر").length, 0);
+const stem =
+  "ما هو أقل عدد من السلالم يجب على رجل الإطفاء استخدامها للوصول إلى النار من دون القفز؟";
+const full = stem + " (A) 4 (B) 5 (C) 6 (D) 7 (E) 8";
+const lookup = (q: string) => archiveEvidence(q, lookupArchive(q));
+assert.match(inferLevel(lookupArchive(full), full), /ثالث ورابع/);
+assert.match(confirmEvidence(lookup(full), "C"), /2024/);
+assert.equal(choiceToken(full, "٦"), "C");
+assert.equal(choiceToken(full.replace("7", "6"), "6"), "6");
+assert.equal(
+  lookup(full.replace("6", "7").replace("D) 7", "D) 6"))[0].answer,
+  "D",
+);
+assert.throws(() => confirmEvidence(lookup(stem)), /NO_KEY/);
+assert.throws(() => confirmEvidence(lookup(full.replace("8", "9"))), /NO_KEY/);
+assert.throws(() => confirmEvidence(lookup(full), "B"), /KEY_CONFLICT/);
+const uploaded = (q: string, answer: string) => ({
+  name: "مفتاح",
+  page: 3,
+  text: q + " الإجابة: " + answer,
+});
+assert.equal(pageEvidence(full, [uploaded(full, "٦")])[0].answer, "C");
+assert.throws(
+  () =>
+    confirmEvidence([
+      ...lookup(full),
+      ...pageEvidence(full, [uploaded(full, "B")]),
+    ]),
+  /KEY_CONFLICT/,
+);
+assert.equal(
+  pageEvidence("ما قيمة التعبير 2²؟", [uploaded("ما قيمة التعبير 22؟", "22")])
+    .length,
+  0,
+);
 if (fs.existsSync("training-data/solutions.json")) {
   const records = JSON.parse(
     fs.readFileSync("training-data/solutions.json", "utf8"),

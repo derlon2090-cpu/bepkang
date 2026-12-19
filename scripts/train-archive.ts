@@ -1,3 +1,4 @@
+import { bookMetadata } from "../src/lib/ai/question-key";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { z } from "zod";
@@ -41,6 +42,7 @@ const rows = data.map((r) => {
   if (!grams.length || !terms.length) throw Error("Empty " + id);
   // Sample every fourth fingerprint. Keep raw PDF text and diagrams off the public repository.
   return {
+    ...bookMetadata(r.prompt),
     fingerprint: createHash("sha256").update(exactText(r.prompt)).digest("hex"),
     grade: r.grade,
     year: r.year,

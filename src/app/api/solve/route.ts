@@ -1,16 +1,25 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/auth";
-import { solveQuestion, visualSolutionSchema } from "@/lib/ai/visual-solver";
-import { describeImage } from "@/lib/ai/visual-solver";
-import { gradeLevels, gradeBands } from "@/lib/grade-level";
+import {
+  solveQuestion,
+  visualSolutionSchema,
+  inspectFigure,
+} from "@/lib/ai/visual-solver";
+import {
+  choiceToken,
+  archiveEvidence,
+  pageEvidence,
+  confirmEvidence,
+} from "@/lib/ai/verification";
 import { hasAdminSession } from "@/lib/admin-auth";
-import { lookupArchive, archiveStats } from "@/lib/ai/archive";
+import { lookupArchive, archiveStats, inferLevel } from "@/lib/ai/archive";
 import { library } from "@/lib/ai/reference-memory";
 import { normalizePuzzleImage } from "@/lib/image/processor";
 import { dailyBank } from "@/lib/daily";
 import { bank } from "@/lib/kangaroo";
-import { clean, compare, examples } from "@/lib/sources";
+import { exactText } from "@/lib/ai/archive-features";
+import { compare, examples } from "@/lib/sources";
 
 export const maxDuration = 60;
 const fail = (error: string, status = 422) =>
@@ -38,18 +47,27 @@ export async function POST(request: Request) {
       return fail("أرسل صورة أو نصًا حتى 6000 حرف.", 400);
     if (file !== null && !(file instanceof File))
       return fail("المرفق غير صالح.", 400);
-    const grade = z.enum(gradeLevels).parse(form.get("grade") ?? "تلقائي");
+
     const canPromote = await hasAdminSession();
     const records = library();
     let image,
       query = text,
-      transcription = "";
+      alternative = "",
+      transcription = "",
+      independent: string | undefined,
+      diagram: string | undefined;
     if (file instanceof File) {
       if (!file.type.startsWith("image/") || !file.size || file.size > 500000)
         return fail("أرفق صورة صالحة أصغر من 500 كيلوبايت.", 400);
       image = await normalizePuzzleImage(Buffer.from(await file.arrayBuffer()));
-      transcription = await describeImage(image, deep, request.signal);
-      query = transcription.split("\n")[0] || text;
+      const readings = await inspectFigure(image, deep, request.signal, text);
+      query = readings.query;
+      alternative = readings.alternative;
+      diagram = readings.diagram;
+      transcription = readings.primary;
+      independent = [text === query ? "" : text, readings.independent]
+        .filter(Boolean)
+        .join("\n");
     }
     const rows = await records;
     const refs = (rows ?? []).map((r) => ({
@@ -65,10 +83,14 @@ export async function POST(request: Request) {
     }));
     const readable = pages.filter((p) => p.text.trim());
     const daily = dailyBank();
-    const archive = lookupArchive(
-      query,
-      gradeBands[gradeLevels.indexOf(grade)],
+    const candidates = [...new Set([query, alternative].filter(Boolean))].map(
+      (input) => ({ input, hits: lookupArchive(input) }),
     );
+    const archive = candidates
+      .flatMap((c) => c.hits)
+      .sort((a, b) => b.score - a.score)
+      .filter((hit, i, all) => all.findIndex((h) => h.name === hit.name) === i);
+    const grade = inferLevel(archive, query);
     const matches = compare(query, [
       ...readable,
       ...refs,
@@ -79,19 +101,50 @@ export async function POST(request: Request) {
       })),
       ...examples,
     ]);
-    matches.push(...archive);
+    const evidence = candidates.flatMap(({ input, hits }) => [
+      ...archiveEvidence(input, hits),
+      ...pageEvidence(input, readable),
+      ...(rows ?? []).flatMap((r) =>
+        r.source === "OWNER_VERIFIED" &&
+        r.answer &&
+        exactText(r.pattern) === exactText(input)
+          ? [
+              {
+                source: r.file || "مرجع معتمد · " + r.id.slice(0, 8),
+                answer: choiceToken(input, r.answer),
+              },
+            ]
+          : [],
+      ),
+    ]);
+    matches.push(
+      ...archive.slice(0, 2).map(({ name, page, exact, score, excerpt }) => ({
+        name,
+        page,
+        exact,
+        score,
+        excerpt,
+      })),
+    );
     const report = {
       archive: archiveStats,
+      diagram,
+      verifiedBy: "",
       matches,
       read: readable.length,
       skipped: pages.length - readable.length,
       library: rows?.length ?? null,
       bank: bank.length + daily.length,
     };
-    const canonical = clean(text);
+    const canonical = exactText(text);
     const known =
-      !image && [...daily, ...bank].find((x) => clean(x.prompt) === canonical);
-    if (known)
+      !image &&
+      [...daily, ...bank].find((x) => exactText(x.prompt) === canonical);
+    if (known) {
+      report.verifiedBy = confirmEvidence(
+        [{ source: known.source, answer: known.answer }, ...evidence],
+        known.answer,
+      );
       return NextResponse.json({
         report,
         canPromote,
@@ -122,16 +175,44 @@ export async function POST(request: Request) {
           ],
         }),
       });
+    }
+    report.verifiedBy = confirmEvidence(evidence);
     const solution = await solveQuestion(
-      [text, transcription].filter(Boolean).join("\n"),
+      [image && text === query ? "" : text, transcription]
+        .filter(Boolean)
+        .join("\n"),
       image,
       deep,
-      matches.map((x) => x.excerpt.replace(/^مفتاح نسخة الكتاب فقط.*?اعتماده\. /,"")).join("\n"),
+      archive
+        .map((x) =>
+          x.excerpt.replace(/^مفتاح نسخة الكتاب فقط.*?اعتماده\. /, ""),
+        )
+        .join("\n"),
       grade,
       request.signal,
+      independent,
+      query,
     );
+    confirmEvidence(evidence, solution.finalAnswer);
+    solution.constraintsVerification.push({
+      rule: "مطابقة مفتاح الإجابة",
+      proof: report.verifiedBy,
+      satisfied: true,
+    });
     return NextResponse.json({ report, solution, canPromote });
   } catch (e) {
+    if (e instanceof Error && e.message === "NO_KEY")
+      return fail(
+        "لم أجد مفتاح إجابة مطابقًا. أرسل السؤال كاملًا مع الخيارات أو أرفق مرجعًا يورد نص السؤال متبوعًا بعبارة «الإجابة:» وقيمتها.",
+      );
+    if (e instanceof Error && e.message === "KEY_CONFLICT")
+      return fail(
+        "اختلفت النتيجة عن مفتاح الإجابة أو تعارضت المراجع. راجع نص السؤال وترتيب الخيارات.",
+      );
+    if (e instanceof Error && e.message === "VISUAL_CONFLICT")
+      return fail(
+        "اختلفت قراءتا الشكل. أرسل صورة أوضح تُظهر الأرقام والخيارات كاملة.",
+      );
     if (e instanceof z.ZodError || e instanceof SyntaxError)
       return fail("لم يكتمل الحل أو دليله. راجع المعطيات وحاول مجددًا.");
     if (e instanceof Error && e.message === "DISAGREE")

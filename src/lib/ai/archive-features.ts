@@ -1,5 +1,10 @@
 import { clean } from "../sources";
-export const exactText=(s:string)=>clean(s).replace(/\s+/g," ");
+import { digits } from "../kangaroo";
+export const exactText = (s: string) =>
+  digits(s)
+    .normalize("NFC")
+    .replace(/[ـً-ْ\u200e\u200f]/g, "")
+    .replace(/\s+/g, " ");
 export function normalize(s: string) {
   return clean(s)
     .toLowerCase()

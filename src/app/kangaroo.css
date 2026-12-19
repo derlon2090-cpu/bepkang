@@ -770,7 +770,6 @@ input::placeholder {
     animation: none !important;
   }
 }
-.grade,
 .processing,
 .processing span {
   display: flex;
@@ -781,16 +780,7 @@ input::placeholder {
   font-size: 14px;
   color: #065e40;
 }
-.grade select {
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: #f1fbf4;
-  font: inherit;
-  color: inherit;
-  min-height: 44px;
-  max-width: 100%;
-  padding: 6px 12px;
-}
+
 .processing {
   margin-inline-start: auto;
   padding: 6px 10px;
@@ -835,10 +825,84 @@ input::placeholder {
   .processing {
     width: 100%;
   }
-  .grade select {
-    font-size: 16px;
-  }
+
   .processing span {
     font-size: 13px;
+  }
+}
+.solution-bar,
+.solution-bar button,
+.history button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.solution-bar {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.solution-bar button,
+.history button {
+  min-height: 46px;
+  color: var(--green);
+  border: 1px solid var(--line);
+  background: white;
+  border-radius: 15px;
+  padding: 8px 14px;
+  font-weight: 700;
+}
+.solution-bar b,
+.history b {
+  background: #d9f5e4;
+  color: #084b33;
+  padding: 5px 12px;
+  border-radius: 24px;
+  font-variant-numeric: tabular-nums;
+}
+.history {
+  margin-block: 18px;
+  padding: 16px 20px;
+}
+.history summary {
+  color: var(--green);
+  font-weight: 700;
+  cursor: pointer;
+}
+.history > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  margin-top: 14px;
+  max-height: 300px;
+  overflow: auto;
+}
+.history button {
+  width: 100%;
+  text-align: start;
+  font-size: 14px;
+  padding: 8px;
+}
+.history button span {
+  flex: 1;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.solution-bar button:hover,
+.history button:hover {
+  background: #edfaf2;
+  border-color: var(--green);
+}
+@media (max-width: 480px) {
+  .solution-bar {
+    font-size: 13px;
+    gap: 5px;
+  }
+  .solution-bar button {
+    padding: 7px 9px;
+    gap: 5px;
+  }
+  .solution-bar b {
+    padding: 5px 8px;
   }
 }

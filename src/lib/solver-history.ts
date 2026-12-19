@@ -1,0 +1,93 @@
+import type { VisualSolution } from "./ai/visual-solver";
+import type { compare } from "./sources";
+
+export type Result = {
+  canPromote?: boolean;
+  solution: VisualSolution;
+  report: {
+    archive?: { files: number; questions: number };
+    read: number;
+    skipped: number;
+    library: number | null;
+    bank: number;
+    matches: ReturnType<typeof compare>;
+    verifiedBy: string;
+    diagram?: string;
+  };
+};
+export type Saved = {
+  id: number;
+  question: string;
+  result: Result;
+  file?: File;
+};
+export type Entry = Pick<Saved, "id" | "question">;
+
+function open() {
+  return new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open("kangaroo-solutions", 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      db.createObjectStore("solutions", { keyPath: "id", autoIncrement: true });
+      db.createObjectStore("titles", { keyPath: "id" });
+    };
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => resolve(request.result);
+  });
+}
+
+// Store the compressed File as a Blob and commit its title in the same transaction.
+export async function saveSolution(
+  question: string,
+  result: Result,
+  file: File | undefined,
+  signal: AbortSignal,
+) {
+  const db = await open();
+  try {
+    signal.throwIfAborted();
+    const tx = db.transaction(["solutions", "titles"], "readwrite");
+    const stop = () => {
+      try {
+        tx.abort();
+      } catch {}
+    };
+    signal.addEventListener("abort", stop, { once: true });
+    try {
+      return await new Promise<Entry>((resolve, reject) => {
+        const add = tx
+          .objectStore("solutions")
+          .add({ question, result: { ...result, canPromote: false }, file });
+        const title = question.slice(0, 140);
+        add.onsuccess = () =>
+          tx.objectStore("titles").add({ id: add.result, question: title });
+        tx.oncomplete = () =>
+          resolve({ id: Number(add.result), question: title });
+        tx.onabort = () => reject(tx.error ?? new Error("Cancelled"));
+      });
+    } finally {
+      signal.removeEventListener("abort", stop);
+    }
+  } finally {
+    db.close();
+  }
+}
+async function read<T>(
+  store: string,
+  query: (objectStore: IDBObjectStore) => IDBRequest<T>,
+) {
+  const db = await open();
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const req = query(db.transaction(store).objectStore(store));
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => resolve(req.result);
+    });
+  } finally {
+    db.close();
+  }
+}
+export const savedList = () =>
+  read<Entry[]>("titles", (s) => s.getAll()).then((rows) => rows.reverse());
+export const readSolution = (id: number) =>
+  read<Saved | undefined>("solutions", (s) => s.get(id));

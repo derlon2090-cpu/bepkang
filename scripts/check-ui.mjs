@@ -84,7 +84,7 @@ try {
   await page.waitForURL("**/solver");
   await page.locator("textarea").waitFor();
   await measure("solver");
-  await page.locator(".grade select").selectOption({ index: 2 });
+  assert.equal(await page.locator(".grade select").count(), 0);
   const puzzle = "احسب مساحة مربع طول ضلعه ٧ سم";
   await page.locator("textarea").fill(puzzle);
   let release;
@@ -105,6 +105,10 @@ try {
   release();
   await page.locator(".processing").waitFor({ state: "hidden" });
   assert.equal(await page.locator("textarea").inputValue(), puzzle);
+  await page.locator("textarea").fill("مسألة فريدة بلا مفتاح 236879. احسب 2+2");
+  await page.locator(".compose .go").click();
+  await page.getByText(/لم أجد مفتاح إجابة/).waitFor();
+  assert.equal(await page.locator(".answerBox").count(), 0);
   await page.locator("textarea").fill("");
 
   await page.locator('input[accept=".pdf,.txt"]').setInputFiles({
@@ -138,8 +142,65 @@ try {
   await page.locator(".compose .go").click();
   await page.locator(".assistant .katex-display").waitFor();
   assert.equal(await page.locator(".assistant .katex").count(), 2);
+  assert.equal(
+    await page.locator(".solution-bar b").innerText(),
+    "السؤال رقم 1",
+  );
+  await button("رجوع لحل سؤال آخر").click();
+  await button("إزالة المراجع").waitFor();
+  await page.locator(".samples button").nth(1).click();
+  await page.getByText("السؤال رقم 2").waitFor();
+  await page.reload();
+  await page.locator(".history summary").click();
+  assert.equal(await page.locator(".history button").count(), 2);
+  await measure("history");
+  await page.locator(".history button").last().click();
+  await page.getByText("السؤال رقم 1").waitFor();
+  assert.equal(await page.locator(".answerBox h2").innerText(), "14");
   await button("مسألة جديدة").click();
   await page.locator(".samples").waitFor();
+  // Use a real stored answer shape with a synthetic image to check IndexedDB Blob restoration.
+  const stored = await page.evaluate(
+    async () =>
+      new Promise((resolve, reject) => {
+        const req = indexedDB.open("kangaroo-solutions");
+        req.onsuccess = () => {
+          const db = req.result;
+          const lookup = db
+            .transaction("solutions")
+            .objectStore("solutions")
+            .get(1);
+          lookup.onsuccess = () => resolve(lookup.result.result);
+          lookup.onerror = () => reject(lookup.error);
+          db.close();
+        };
+      }),
+  );
+  stored.report.diagram = "شكل تجريبي لاختبار الحفظ";
+  await page.route("**/api/solve", (route) => route.fulfill({ json: stored }), {
+    times: 1,
+  });
+  const testImage = await page.locator(".samples button").first().screenshot();
+  await page
+    .locator('input[accept="image/*"]:not([capture])')
+    .setInputFiles({
+      name: "test.png",
+      mimeType: "image/png",
+      buffer: testImage,
+    });
+  await page.locator(".compose img").waitFor();
+  await page.locator(".compose .go").click();
+  await page.getByText("السؤال رقم 3").waitFor();
+  await page.reload();
+  await page.locator(".history summary").click();
+  await page.locator(".history button").first().click();
+  await page.getByText("السؤال رقم 3").waitFor();
+  await page.locator(".figure img").evaluate((img) => img.decode());
+  assert.match(await page.locator(".figure img").getAttribute("src"), /^blob:/);
+  await page.getByText("تحليل الشكل والمعطيات").click();
+  await page.getByText(stored.report.diagram).waitFor();
+  await button("رجوع لحل سؤال آخر").click();
+  assert.equal(await page.locator(".compose img").count(), 0);
   await page.getByRole("link", { name: "التدريب" }).click();
   await page.getByRole("button", { name: /7–8/ }).click();
   await page.locator(".entry").fill("٩٩٩");
